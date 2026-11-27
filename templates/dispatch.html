@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import badge, empty_state %}
+{% block page_title %}Dispatch{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div><h1>Dispatch</h1><p>Ship quality-approved batches and follow delivery. Only completed, approved batches can be dispatched.</p></div>
+  <div class="page-actions">
+    {% if can("factory_admin", "owner") %}
+    <button class="btn" type="button" data-crud-open data-modal="dispatchModal">{{ icon("plus", 16) }} New dispatch</button>
+    {% endif %}
+  </div>
+</div>
+
+<form class="toolbar" data-live-filter action="/dispatch" role="search">
+  <input type="search" name="q" value="{{ filters.q }}" placeholder="Search dispatch, order, customer, tracking…" style="min-width:270px" aria-label="Search dispatches">
+  <select name="status" aria-label="Status">
+    <option value="">All statuses</option>
+    {% for s in DISPATCH_STATUSES %}<option {{ "selected" if filters.status == s }}>{{ s }}</option>{% endfor %}
+  </select>
+  <label class="muted" style="font-weight:500">From <input type="date" name="from" value="{{ filters.from }}"></label>
+  <label class="muted" style="font-weight:500">To <input type="date" name="to" value="{{ filters.to }}"></label>
+  <a class="btn btn-outline btn-sm" href="/dispatch">Clear</a>
+</form>
+
+<div id="data-region">
+  <div class="mini-grid">
+    <div class="card mini"><span class="kpi-label">Ready to ship</span><span class="kpi-value">{{ summary.ready }}</span></div>
+    <div class="card mini"><span class="kpi-label">On the way</span><span class="kpi-value">{{ summary.moving }}</span></div>
+    <div class="card mini"><span class="kpi-label">Delivered</span><span class="kpi-value pos">{{ summary.delivered }}</span></div>
+    <div class="card mini"><span class="kpi-label">Returned</span><span class="kpi-value {{ 'neg' if summary.returned }}">{{ summary.returned }}</span></div>
+  </div>
+
+  <div class="card">
+    <div class="card-body flush table-wrap">
+      {% if dispatches %}
+      <table class="table">
+        <thead><tr><th>Dispatch</th><th>Order</th><th>Batch / product</th><th class="num">Quantity</th><th>Date</th><th>Transporter</th><th>Tracking</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+          {% for d in dispatches %}
+          <tr>
+            <td><strong>{{ d.dispatch_number }}</strong></td>
+            <td><a href="/orders/{{ d.order_id }}">{{ d.order_number }}</a><div class="cell-sub">{{ d.customer_name }}</div></td>
+            <td>{% if can("production_supervisor", "owner") %}<a href="/production/{{ d.batch_id }}">{{ d.batch_code }}</a>{% else %}<strong>{{ d.batch_code }}</strong>{% endif %}<div class="cell-sub">{{ d.product_name }}</div></td>
+            <td class="num">{{ d.quantity | qty }}</td>
+            <td class="nowrap">{{ d.dispatch_date | nice_date }}{% if d.delivered_date %}<div class="cell-sub">delivered {{ d.delivered_date | nice_date }}</div>{% endif %}</td>
+            <td>{{ d.transporter or "–" }}</td>
+            <td>{{ d.tracking_number or "–" }}</td>
+            <td>{{ badge(d.status) }}</td>
+            <td>
+              {% if can("factory_admin", "owner") %}
+              <div class="row-actions">
+                {% if d.status != "Returned" %}
+                <button class="btn btn-sm" type="button" data-crud-open data-modal="dispatchStatusModal"
+                        data-defaults='{{ {"id": d.id, "status": d.next_status or "Returned", "transporter": d.transporter or "", "tracking_number": d.tracking_number or ""} | tojson }}'>Update status</button>
+                <button class="btn btn-outline btn-icon btn-sm" type="button" title="Edit" data-crud-open data-modal="dispatchEditModal" data-record='{{ d | tojson }}'>{{ icon("edit", 15) }}</button>
+                {% endif %}
+                {% if can("factory_admin", "owner") and d.status == "Ready" %}
+                <button class="btn btn-outline btn-icon btn-sm danger" type="button" title="Delete" data-crud-delete data-url="/api/dispatch/{{ d.id }}"
+                        data-confirm="Delete dispatch {{ d.dispatch_number }}?">{{ icon("trash", 15) }}</button>
+                {% endif %}
+              </div>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% elif filters.q or filters.status or filters.from or filters.to %}
+        {{ empty_state("No dispatches match these filters", "Change or clear the filters above.", "search") }}
+      {% else %}
+        {{ empty_state("No dispatches yet", "Complete and quality-approve a batch, then create a dispatch.", "send") }}
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{% if can("factory_admin", "owner") %}
+<script type="application/json" id="batch-limits-data">{{ batch_limits | tojson }}</script>
+
+<div class="modal-backdrop" id="dispatchModal" role="dialog" aria-modal="true" aria-labelledby="dispatchTitle">
+  <div class="modal">
+    <div class="modal-head"><h2 id="dispatchTitle">New dispatch</h2>
+      <button class="modal-close" type="button" data-modal-close aria-label="Close">&times;</button></div>
+    <div class="modal-body">
+      <form data-crud-form data-create-url="/api/dispatch">
+        <input type="hidden" name="id">
+        <div class="form-error flash danger" hidden></div>
+        <div class="form-grid">
+          <div class="form-group full"><label for="x-batch">Batch <span class="req">*</span></label>
+            <select id="x-batch" name="batch_id" required>
+              <option value="">Select a completed, approved batch…</option>
+              {% for b in batches %}<option value="{{ b.batch_id }}">{{ b.label }}</option>{% endfor %}
+            </select>
+            {% if not batches %}<span class="form-hint">No batch is ready. A batch must be Completed and quality-approved and have quantity left to dispatch.</span>{% endif %}</div>
+          <div class="form-group"><label for="x-qty">Quantity <span class="req">*</span></label>
+            <input id="x-qty" name="quantity" type="number" step="any" min="0" required><span class="form-hint" id="dispatch-hint"></span></div>
+          <div class="form-group"><label for="x-date">Dispatch date <span class="req">*</span></label>
+            <input id="x-date" name="dispatch_date" type="date" data-default="today" required></div>
+          <div class="form-group"><label for="x-trans">Transporter</label>
+            <input id="x-trans" name="transporter" maxlength="120"></div>
+          <div class="form-group"><label for="x-track">Tracking / reference number</label>
+            <input id="x-track" name="tracking_number" maxlength="100"></div>
+          <div class="form-group full"><label for="x-notes">Notes</label>
+            <input id="x-notes" name="notes" maxlength="300"></div>
+        </div>
+        <p class="form-hint mt-1">The dispatch starts as Ready. Use “Update status” when the goods leave.</p>
+        <div class="form-actions">
+          <button class="btn btn-outline" type="button" data-modal-close>Cancel</button>
+          <button class="btn" type="submit">Create dispatch</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="dispatchEditModal" role="dialog" aria-modal="true" aria-labelledby="dispatchEditTitle">
+  <div class="modal">
+    <div class="modal-head"><h2 id="dispatchEditTitle">Edit dispatch</h2>
+      <button class="modal-close" type="button" data-modal-close aria-label="Close">&times;</button></div>
+    <div class="modal-body">
+      <p class="muted"><strong data-fill="dispatch_number"></strong> · <span data-fill="status"></span></p>
+      <form data-crud-form data-create-url="/api/dispatch/{id}" data-update-url="/api/dispatch/{id}">
+        <input type="hidden" name="id">
+        <div class="form-error flash danger" hidden></div>
+        <div class="form-grid">
+          <div class="form-group"><label for="xe-qty">Quantity</label><input id="xe-qty" name="quantity" type="number" step="any" min="0"></div>
+          <div class="form-group"><label for="xe-date">Dispatch date</label><input id="xe-date" name="dispatch_date" type="date"></div>
+          <div class="form-group"><label for="xe-trans">Transporter</label><input id="xe-trans" name="transporter" maxlength="120"></div>
+          <div class="form-group"><label for="xe-track">Tracking / reference number</label><input id="xe-track" name="tracking_number" maxlength="100"></div>
+          <div class="form-group full"><label for="xe-notes">Notes</label><input id="xe-notes" name="notes" maxlength="300"></div>
+        </div>
+        <p class="form-hint mt-1">Quantity and date can only be changed while the dispatch is Ready.</p>
+        <div class="form-actions">
+          <button class="btn btn-outline" type="button" data-modal-close>Cancel</button>
+          <button class="btn" type="submit">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="dispatchStatusModal" role="dialog" aria-modal="true" aria-labelledby="dispatchStatusTitle">
+  <div class="modal">
+    <div class="modal-head"><h2 id="dispatchStatusTitle">Update delivery status</h2>
+      <button class="modal-close" type="button" data-modal-close aria-label="Close">&times;</button></div>
+    <div class="modal-body">
+      <form data-crud-form data-create-url="/api/dispatch/{id}/status">
+        <input type="hidden" name="id">
+        <div class="form-error flash danger" hidden></div>
+        <div class="form-grid">
+          <div class="form-group full"><label for="xs-status">New status <span class="req">*</span></label>
+            <select id="xs-status" name="status" required>{% for s in DISPATCH_STATUSES %}{% if s != "Ready" %}<option>{{ s }}</option>{% endif %}{% endfor %}</select>
+            <span class="form-hint">Ready → Dispatched → In Transit → Delivered. Returned goods become available again.</span></div>
+          <div class="form-group"><label for="xs-trans">Transporter <span class="form-hint">(needed to dispatch)</span></label>
+            <input id="xs-trans" name="transporter" maxlength="120"></div>
+          <div class="form-group"><label for="xs-track">Tracking / reference number</label>
+            <input id="xs-track" name="tracking_number" maxlength="100"></div>
+          <div class="form-group"><label for="xs-ddate">Dispatch date <span class="form-hint">(when dispatching)</span></label>
+            <input id="xs-ddate" name="dispatch_date" type="date" data-default="today"></div>
+          <div class="form-group"><label for="xs-delivered">Delivered date <span class="form-hint">(when delivered)</span></label>
+            <input id="xs-delivered" name="delivered_date" type="date" data-default="today"></div>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-outline" type="button" data-modal-close>Cancel</button>
+          <button class="btn" type="submit">Update status</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/crud.js') }}"></script>
+<script src="{{ url_for('static', filename='js/dispatch.js') }}"></script>
+{% endblock %}

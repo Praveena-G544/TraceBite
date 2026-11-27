@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block page_title %}Reports & Audit{% endblock %}
+{% block head %}<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div><h1>Reports &amp; audit</h1><p>Follow an order from customer to payment, check performance, and review who changed what.</p></div>
+  <div class="page-actions">{% if can_finance %}<a class="btn btn-outline" href="/reports/audit">{{ icon("clock", 16) }} Audit log</a>{% endif %}</div>
+</div>
+
+{% if figures %}
+<div class="mini-grid">
+  {% for f in figures %}<div class="card mini"><span class="kpi-label">{{ f.label }}</span><span class="kpi-value">{{ f.value }}</span><span class="cell-sub">{{ f.hint }}</span></div>{% endfor %}
+</div>
+{% endif %}
+
+<div class="dash-grid">
+  <div class="card span-6">
+    <div class="card-head"><h2>Traceability</h2><span class="hint">Order → batch → materials → supplier → quality → invoice → dispatch → payment</span></div>
+    <div class="card-body">
+      <form method="get" action="/reports/trace">
+        <label for="trace-q">Search by order, batch, invoice, dispatch or tracking number, or material name</label>
+        <div class="flex gap-1 mt-1">
+          <input id="trace-q" name="q" type="search" placeholder="e.g. ORD-2026-0001 or BATCH-2026-002" required>
+          <button class="btn" type="submit">{{ icon("search", 16) }} Trace</button>
+        </div>
+      </form>
+      {% if orders %}
+      <form method="get" action="/reports/trace" class="mt-2">
+        <label for="trace-order">…or pick an order</label>
+        <div class="flex gap-1 mt-1">
+          <select id="trace-order" name="q">{% for o in orders %}<option value="{{ o.order_number }}">{{ o.order_number }} – {{ o.customer_name }}</option>{% endfor %}</select>
+          <button class="btn btn-outline" type="submit">Open trace</button>
+        </div>
+      </form>
+      {% endif %}
+      <form method="get" action="/reports/trace" class="mt-2">
+        <label for="trace-material">Where was a raw material used? (recall check)</label>
+        <div class="flex gap-1 mt-1">
+          <select id="trace-material" name="q">{% for m in materials %}<option>{{ m.material_name }}</option>{% endfor %}</select>
+          <button class="btn btn-outline" type="submit">Trace material</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="card span-6">
+    <div class="card-head"><h2>Reports</h2><span class="hint">Date filters, CSV export and print layouts</span></div>
+    <div class="card-body flush">
+      <ul class="list">
+        {% for r in reports %}
+        <li>
+          <div><a href="/reports/{{ r.slug }}"><strong>{{ r.title }}</strong></a><div class="meta">{{ r.description }}</div></div>
+          <div class="action-bar">
+            <a class="btn btn-outline btn-sm" href="/reports/{{ r.slug }}?format=csv">CSV</a>
+            <a class="btn btn-outline btn-sm" href="/reports/{{ r.slug }}">Open</a>
+          </div>
+        </li>
+        {% endfor %}
+        {% if can_finance %}
+        <li>
+          <div><a href="/reports/audit"><strong>Audit log</strong></a><div class="meta">Every create, update, delete and status change with who and when.</div></div>
+          <div class="action-bar">
+            <a class="btn btn-outline btn-sm" href="/reports/audit?format=csv">CSV</a>
+            <a class="btn btn-outline btn-sm" href="/reports/audit">Open</a>
+          </div>
+        </li>
+        {% endif %}
+      </ul>
+    </div>
+  </div>
+</div>
+
+{% if charts %}
+<div class="dash-grid">
+  <div class="card span-6"><div class="card-head"><h2>Orders per month</h2></div>
+    <div class="card-body"><div class="chart-box"><canvas id="ordersChart"></canvas></div></div></div>
+  <div class="card span-6"><div class="card-head"><h2>Invoiced vs collected</h2></div>
+    <div class="card-body"><div class="chart-box"><canvas id="moneyChart"></canvas></div></div></div>
+</div>
+<script type="application/json" data-chart="ordersChart">{{ charts.orders | tojson }}</script>
+<script type="application/json" data-chart="moneyChart">{{ charts.money | tojson }}</script>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}<script src="{{ url_for('static', filename='js/reports.js') }}"></script>{% endblock %}

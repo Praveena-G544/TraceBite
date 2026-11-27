@@ -1,0 +1,33 @@
+{# Edit batch details. Never changes inventory - materials are edited separately. #}
+<div class="modal-backdrop" id="batchEditModal" role="dialog" aria-modal="true" aria-labelledby="batchEditTitle">
+  <div class="modal">
+    <div class="modal-head">
+      <h2 id="batchEditTitle">Edit batch details</h2>
+      <button class="modal-close" type="button" data-modal-close aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <p class="muted"><strong data-fill="batch_code"></strong> · <span data-fill="product_name"></span></p>
+      <form data-crud-form data-create-url="/api/production/{id}" data-update-url="/api/production/{id}">
+        <input type="hidden" name="id">
+        <div class="form-error flash danger" hidden></div>
+        <div class="form-grid">
+          <div class="form-group"><label for="be-planned">Planned quantity <span class="req">*</span></label>
+            <input id="be-planned" name="planned_quantity" type="number" step="any" min="0" required></div>
+          <div class="form-group"><label for="be-actual">Actual output</label>
+            <input id="be-actual" name="actual_quantity" type="number" step="any" min="0"></div>
+          <div class="form-group"><label for="be-wastage">Wastage</label>
+            <input id="be-wastage" name="wastage_quantity" type="number" step="any" min="0"></div>
+          <div class="form-group"><label for="be-start">Production start date</label>
+            <input id="be-start" name="start_date" type="date"></div>
+          <div class="form-group full"><label for="be-notes">Notes</label>
+            <input id="be-notes" name="notes" maxlength="500"></div>
+        </div>
+        <p class="form-hint mt-1">Changing these details does not change inventory.</p>
+        <div class="form-actions">
+          <button class="btn btn-outline" type="button" data-modal-close>Cancel</button>
+          <button class="btn" type="submit">Save batch</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>

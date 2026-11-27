@@ -1,0 +1,210 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import badge, empty_state %}
+{% set o = t.order %}
+{% block page_title %}Trace {{ o.order_number }}{% endblock %}
+
+{% block content %}
+<a class="back-link no-print" href="/reports">{{ icon("arrow-left", 14) }} Reports &amp; audit</a>
+<div class="page-header">
+  <div>
+    <h1>Order trace: {{ o.order_number }} {{ badge(o.status) }}</h1>
+    <p>Customer → batch → materials → supplier → quality → invoice → dispatch → payment · generated {{ generated }}</p>
+  </div>
+  <div class="page-actions">
+    {% if can("factory_admin", "owner") %}<a class="btn btn-outline" href="/orders/{{ o.order_id }}">Open order</a>{% endif %}
+    <button class="btn" type="button" onclick="window.print()">{{ icon("file-text", 16) }} Print</button>
+  </div>
+</div>
+<div class="print-only"><strong>{{ settings.get("company_name", app_name) }} – Order-to-audit trace – {{ o.order_number }}</strong><br>Generated {{ generated }}</div>
+
+{% set n_materials = t.batches | map(attribute="materials") | map("length") | sum %}
+{% set n_checks = t.batches | map(attribute="checks") | map("length") | sum %}
+<div class="flow-strip" aria-label="Journey of this order">
+  <a class="flow-chip" href="#s1"><span class="n">1</span>Order</a><span class="flow-arrow">→</span>
+  <a class="flow-chip {{ 'empty' if not t.batches }}" href="#s2"><span class="n">{{ t.batches | length }}</span>Batches</a><span class="flow-arrow">→</span>
+  <a class="flow-chip {{ 'empty' if not n_materials }}" href="#s2"><span class="n">{{ n_materials }}</span>Materials</a><span class="flow-arrow">→</span>
+  <a class="flow-chip {{ 'empty' if not t.suppliers }}" href="#suppliers"><span class="n">{{ t.suppliers | length }}</span>Suppliers</a><span class="flow-arrow">→</span>
+  <a class="flow-chip {{ 'empty' if not n_checks }}" href="#s2"><span class="n">{{ n_checks }}</span>Inspections</a><span class="flow-arrow">→</span>
+  <a class="flow-chip {{ 'empty' if not t.invoice }}" href="#s6"><span class="n">{{ 1 if t.invoice else 0 }}</span>Invoice</a><span class="flow-arrow">→</span>
+  <a class="flow-chip {{ 'empty' if not t.dispatches }}" href="#s7"><span class="n">{{ t.dispatches | length }}</span>Dispatch</a><span class="flow-arrow">→</span>
+  <a class="flow-chip {{ 'empty' if not t.payments }}" href="#s8"><span class="n">{{ t.payments | length }}</span>Payments</a>
+</div>
+
+<!-- 1 ORDER -->
+<div class="card" id="s1">
+  <div class="card-head"><h2><span class="step-no">1</span>Customer order</h2></div>
+  <div class="card-body"><div class="dash-grid" style="margin:0">
+    <dl class="kv span-6">
+      <dt>Order</dt><dd><strong>{{ o.order_number }}</strong> {{ badge(o.status) }}</dd>
+      <dt>Customer</dt><dd>{% if can("factory_admin", "owner") %}<a href="/customers/{{ o.customer_id }}">{{ o.customer_name }}</a>{% else %}{{ o.customer_name }}{% endif %}</dd>
+      <dt>Contact</dt><dd>{{ o.contact_number }}{% if o.email %} · {{ o.email }}{% endif %}</dd>
+      <dt>Address</dt><dd>{{ o.address or "–" }}</dd>
+    </dl>
+    <dl class="kv span-6">
+      <dt>Order date</dt><dd>{{ o.order_date | nice_date }}</dd>
+      <dt>Required by</dt><dd>{{ o.required_delivery_date | nice_date }}</dd>
+      <dt>Order total</dt><dd>{{ o.total_amount | money }}</dd>
+      <dt>Notes</dt><dd>{{ o.notes or "–" }}</dd>
+    </dl>
+  </div></div>
+  <div class="card-body flush table-wrap" style="border-top:1px solid var(--border)">
+    <table class="table">
+      <thead><tr><th>Product</th><th class="num">Ordered</th><th class="num">Unit price</th><th class="num">Line total</th><th class="num">Planned</th><th class="num">Ready (approved)</th></tr></thead>
+      <tbody>{% for i in t["items"] %}<tr><td><strong>{{ i.product_name }}</strong></td><td class="num">{{ i.quantity | qty }} {{ i.unit }}</td>
+        <td class="num">{{ i.unit_price | money }}</td><td class="num">{{ i.line_total | money }}</td><td class="num">{{ i.planned | qty }}</td><td class="num">{{ i.ready | qty }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</div>
+
+<div class="trace-down">↓</div>
+
+<!-- 2-5 BATCHES -->
+<div id="s2">
+{% if t.batches %}
+{% for b in t.batches %}
+<div class="card batch-block mb-2" id="batch-{{ b.batch_id }}">
+  <div class="card-head"><h2><span class="step-no">2</span>Production batch {% if can("production_supervisor", "owner") %}<a href="/production/{{ b.batch_id }}">{{ b.batch_code }}</a>{% else %}{{ b.batch_code }}{% endif %}</h2>
+    <span>{{ badge(b.status) }} {{ badge(b.quality_status) }}</span></div>
+  <div class="card-body"><dl class="kv">
+    <dt>Product</dt><dd>{{ b.product_name }}</dd>
+    <dt>Quantity</dt><dd>planned {{ b.planned_quantity | qty }} · produced {{ b.actual_quantity | qty }}</dd>
+    <dt>Dates</dt><dd>started {{ b.start_date | nice_date }} · completed {{ b.completion_date | nice_date }}</dd>
+    <dt>Material cost</dt><dd>{{ b.material_cost | money }}</dd>
+  </dl></div>
+
+  <div class="card-head" style="border-top:1px solid var(--border)"><h3><span class="step-no">3</span>Raw materials used</h3></div>
+  <div class="card-body flush table-wrap">
+    {% if b.materials %}
+    <table class="table">
+      <thead><tr><th>Material</th><th class="num">Used</th><th class="num">Unit cost</th><th class="num">Cost</th></tr></thead>
+      <tbody>{% for m in b.materials %}<tr><td><a href="/reports/trace/material/{{ m.material_id }}"><strong>{{ m.material_name }}</strong></a></td>
+        <td class="num">{{ m.quantity_used | qty }} {{ m.unit }}</td><td class="num">{{ m.unit_cost | money }}</td><td class="num">{{ (m.quantity_used * m.unit_cost) | money }}</td></tr>{% endfor %}</tbody>
+    </table>
+    {% else %}{{ empty_state("No materials recorded", "Raw materials were not recorded for this batch.", "package") }}{% endif %}
+  </div>
+  {% if b.movements %}
+  <div class="card-body flush table-wrap" style="border-top:1px solid var(--border)">
+    <table class="table">
+      <thead><tr><th>Inventory movement</th><th>Material</th><th>Type</th><th class="num">Change</th><th class="num">Stock after</th><th>By</th></tr></thead>
+      <tbody>{% for x in b.movements %}<tr><td class="nowrap">{{ x.transaction_date | nice_datetime }}</td><td>{{ x.material_name }}</td><td>{{ badge(x.transaction_type | capitalize) }}</td>
+        <td class="num {{ 'pos' if x.quantity_change > 0 else 'neg' }}">{{ "+" if x.quantity_change > 0 }}{{ x.quantity_change | qty }} {{ x.unit }}</td><td class="num">{{ x.balance_after | qty }}</td><td>{{ x.full_name or "system" }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  {% endif %}
+
+  <div class="card-head" style="border-top:1px solid var(--border)"><h3><span class="step-no">4</span>Supplier information</h3></div>
+  <div class="card-body flush table-wrap">
+    {% if b.materials %}
+    <table class="table">
+      <thead><tr><th>Material</th><th>Supplier</th><th>Contact</th><th>Deliveries received before use (latest 3)</th></tr></thead>
+      <tbody>{% for m in b.materials %}<tr>
+        <td>{{ m.material_name }}</td>
+        <td>{% if m.supplier_id %}{% if can("production_supervisor", "owner") %}<a href="/suppliers/{{ m.supplier_id }}">{{ m.supplier_name }}</a>{% else %}{{ m.supplier_name }}{% endif %}{% else %}<span class="muted">No supplier</span>{% endif %}</td>
+        <td>{{ m.contact_number or "–" }}{% if m.email %}<div class="cell-sub">{{ m.email }}</div>{% endif %}</td>
+        <td>{% for r in m.receipts %}<div>{{ r.transaction_date | nice_date }} · {{ r.quantity_change | qty }} {{ m.unit }}{% if r.reference_note %} <span class="cell-sub">({{ r.reference_note }})</span>{% endif %}</div>{% else %}–{% endfor %}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+    {% else %}<div class="empty"><span>No materials, so no supplier information.</span></div>{% endif %}
+  </div>
+
+  <div class="card-head" style="border-top:1px solid var(--border)"><h3><span class="step-no">5</span>Quality inspections</h3>
+    <span class="{{ 'qc-ok' if b.qc.ready else 'qc-bad' }}" style="font-size:.85rem">{{ b.qc.message }}</span></div>
+  <div class="card-body flush table-wrap">
+    {% if b.checks %}
+    <table class="table">
+      <thead><tr><th>Date</th><th>Parameter</th><th>Expected</th><th>Observed</th><th>Result</th><th>Inspector</th><th>Corrective action</th></tr></thead>
+      <tbody>{% for c in b.checks %}<tr><td class="nowrap">{{ c.inspection_date | nice_date }}</td><td>{{ c.quality_parameter }}{% if not c.is_required %} <span class="cell-sub">(optional)</span>{% endif %}</td>
+        <td>{{ c.expected_value }}</td><td>{{ c.observed_value }}</td><td>{{ badge(c.result) }}</td><td>{{ c.full_name or "–" }}</td><td>{{ c.corrective_action or "–" }}</td></tr>{% endfor %}</tbody>
+    </table>
+    {% else %}{{ empty_state("No inspections recorded", "", "check-circle") }}{% endif %}
+  </div>
+</div>
+{% endfor %}
+{% else %}
+<div class="card mb-2"><div class="card-body">{{ empty_state("No production batch yet", "Nothing has been planned for this order, so there are no materials, suppliers or inspections to trace.", "factory") }}</div></div>
+{% endif %}
+</div>
+
+{% if t.suppliers %}
+<div class="card mb-2" id="suppliers">
+  <div class="card-head"><h2>Suppliers involved</h2><span class="hint">Everyone who supplied materials used for this order</span></div>
+  <div class="card-body flush table-wrap"><table class="table">
+    <thead><tr><th>Supplier</th><th>Contact</th><th>Materials</th></tr></thead>
+    <tbody>{% for s in t.suppliers %}<tr><td>{% if can("production_supervisor", "owner") %}<a href="/suppliers/{{ s.supplier_id }}"><strong>{{ s.supplier_name }}</strong></a>{% else %}<strong>{{ s.supplier_name }}</strong>{% endif %}</td>
+      <td>{{ s.contact_number or "–" }}{% if s.email %} · {{ s.email }}{% endif %}</td><td>{{ s.materials | unique | join(", ") }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+</div>
+{% endif %}
+
+<div class="trace-down">↓</div>
+
+<!-- 6 INVOICE -->
+<div class="card" id="s6">
+  <div class="card-head"><h2><span class="step-no">6</span>Invoice</h2>
+    {% if t.invoice %}<span>{{ badge(t.invoice.status) }}</span>{% endif %}</div>
+  <div class="card-body">
+    {% if t.invoice %}
+    <dl class="kv">
+      <dt>Invoice</dt><dd><a href="/invoices/{{ t.invoice.invoice_id }}"><strong>{{ t.invoice.invoice_number }}</strong></a> · issued {{ t.invoice.invoice_date | nice_date }} · due {{ t.invoice.due_date | nice_date }}</dd>
+      <dt>Amounts</dt><dd>subtotal {{ t.invoice.subtotal | money }} + tax ({{ t.invoice.tax_rate | qty }}%) {{ t.invoice.tax_amount | money }} = <strong>{{ t.invoice.total_amount | money }}</strong></dd>
+      <dt>Paid / balance</dt><dd>{{ t.paid | money }} paid · <span class="{{ 'neg' if t.balance > 0.005 }}">{{ t.balance | money }} outstanding</span></dd>
+    </dl>
+    {% else %}<p class="muted" style="margin:0">Not invoiced yet.</p>{% endif %}
+  </div>
+</div>
+
+<div class="trace-down">↓</div>
+
+<!-- 7 DISPATCH -->
+<div class="card" id="s7">
+  <div class="card-head"><h2><span class="step-no">7</span>Dispatch</h2></div>
+  <div class="card-body flush table-wrap">
+    {% if t.dispatches %}
+    <table class="table">
+      <thead><tr><th>Dispatch</th><th>Batch</th><th class="num">Quantity</th><th>Dispatched</th><th>Delivered</th><th>Transporter</th><th>Tracking</th><th>Status</th></tr></thead>
+      <tbody>{% for d in t.dispatches %}<tr><td><strong>{{ d.dispatch_number }}</strong></td><td>{{ d.batch_code }}</td><td class="num">{{ d.quantity | qty }}</td>
+        <td class="nowrap">{{ d.dispatch_date | nice_date }}</td><td class="nowrap">{{ d.delivered_date | nice_date }}</td><td>{{ d.transporter or "–" }}</td><td>{{ d.tracking_number or "–" }}</td><td>{{ badge(d.status) }}</td></tr>{% endfor %}</tbody>
+    </table>
+    {% else %}{{ empty_state("Nothing dispatched yet", "", "send") }}{% endif %}
+  </div>
+</div>
+
+<div class="trace-down">↓</div>
+
+<!-- 8 PAYMENTS -->
+<div class="card mb-2" id="s8">
+  <div class="card-head"><h2><span class="step-no">8</span>Payments</h2></div>
+  <div class="card-body flush table-wrap">
+    {% if t.payments %}
+    <table class="table">
+      <thead><tr><th>Date</th><th>Method</th><th>Reference</th><th>Recorded by</th><th class="num">Amount</th></tr></thead>
+      <tbody>{% for p in t.payments %}<tr><td class="nowrap">{{ p.payment_date | nice_date }}</td><td>{{ p.payment_method }}</td><td>{{ p.reference_number or "–" }}</td><td>{{ p.full_name or "–" }}</td><td class="num">{{ p.amount | money }}</td></tr>{% endfor %}</tbody>
+      <tfoot><tr><td colspan="4" class="num"><strong>Total paid</strong></td><td class="num"><strong>{{ t.paid | money }}</strong></td></tr></tfoot>
+    </table>
+    {% else %}{{ empty_state("No payments yet", "", "credit-card") }}{% endif %}
+  </div>
+</div>
+
+<div class="dash-grid">
+  <div class="card span-6">
+    <div class="card-head"><h2>Order history</h2><span class="hint">Key dates in order</span></div>
+    <div class="card-body flush">
+      <ul class="timeline">
+        {% for e in t.history %}<li><span class="nowrap">{{ e.date | nice_date }}</span><span class="muted">{{ e.area }}</span><span>{{ e.text }}</span></li>{% endfor %}
+      </ul>
+    </div>
+  </div>
+  <div class="card span-6">
+    <div class="card-head"><h2>Activity log</h2><span class="hint">Who changed the records of this order</span></div>
+    <div class="card-body flush">
+      {% if t.activity %}
+      <ul class="list">
+        {% for a in t.activity %}<li class="activity"><span class="dot {{ a.action | lower }}"></span><div><div>{{ a.details or (a.action ~ " on " ~ a.table_name) }}</div>
+          <div class="meta">{{ a.actor }} · {{ a.log_time | nice_datetime }}</div></div></li>{% endfor %}
+      </ul>
+      {% else %}{{ empty_state("No logged activity", "No audit entries exist for these records.", "clock") }}{% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,36 @@
+{# Create a production batch linked to an order line. Needs: orders, order_items. Handled by crud.js + production.js #}
+<script type="application/json" id="order-items-data">{{ order_items | tojson }}</script>
+<div class="modal-backdrop" id="batchModal" role="dialog" aria-modal="true" aria-labelledby="batchModalTitle">
+  <div class="modal">
+    <div class="modal-head">
+      <h2 id="batchModalTitle">New production batch</h2>
+      <button class="modal-close" type="button" data-modal-close aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <form data-crud-form data-create-url="/api/production">
+        <input type="hidden" name="id">
+        <div class="form-error flash danger" hidden></div>
+        <div class="form-grid">
+          <div class="form-group full"><label for="b-order">Customer order <span class="req">*</span></label>
+            <select id="b-order" name="order_id" required>
+              <option value="">Select order…</option>
+              {% for o in orders %}<option value="{{ o.order_id }}">{{ o.order_number }} – {{ o.customer_name }}</option>{% endfor %}
+            </select></div>
+          <div class="form-group full"><label for="b-item">Product line <span class="req">*</span></label>
+            <select id="b-item" name="order_item_id" required><option value="">Select an order first…</option></select></div>
+          <div class="form-group"><label for="b-qty">Planned quantity <span class="req">*</span></label>
+            <input id="b-qty" name="planned_quantity" type="number" step="any" min="0" required></div>
+          <div class="form-group"><label for="b-start">Planned start date</label>
+            <input id="b-start" name="start_date" type="date"></div>
+          <div class="form-group full"><label for="b-notes">Notes</label>
+            <input id="b-notes" name="notes" maxlength="500"></div>
+        </div>
+        <p class="form-hint mt-1">The batch code (BATCH-year-number) is generated automatically. Raw materials are added on the batch page.</p>
+        <div class="form-actions">
+          <button class="btn btn-outline" type="button" data-modal-close>Cancel</button>
+          <button class="btn" type="submit">Create batch</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>

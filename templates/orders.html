@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import badge, empty_state %}
+{% block page_title %}Orders{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div><h1>Customer orders</h1><p>{% if can("salesman") and not can("factory_admin") %}Submit orders and track your customer-wise sales. Drafts stay saved on your phone if the network drops.{% else %}Create orders, follow them through production and delivery.{% endif %}</p></div>
+  <div class="page-actions">
+    {% if can("salesman", "factory_admin", "owner") %}
+    <button class="btn" type="button" data-order-open>{{ icon("plus", 16) }} New order</button>
+    {% endif %}
+  </div>
+</div>
+
+{% if can("salesman", "factory_admin", "owner") %}
+<div class="flash info" id="offline-draft-banner" hidden>
+  <span>An unsent order draft is saved on this device.</span>
+  <div class="action-bar">
+    <button class="btn btn-sm" type="button" data-order-open>Resume draft</button>
+    <button class="btn btn-outline btn-sm" type="button" data-discard-draft>Discard</button>
+  </div>
+</div>
+{% endif %}
+
+<form class="toolbar" data-live-filter action="/orders" role="search">
+  <input type="search" name="q" value="{{ filters.q }}" placeholder="Search order number or customer…" style="min-width:250px" aria-label="Search orders">
+  <select name="status" aria-label="Status">
+    <option value="">All statuses</option>
+    {% for s in ORDER_STATUSES %}<option {{ "selected" if filters.status == s }}>{{ s }}</option>{% endfor %}
+  </select>
+  <select name="customer" aria-label="Customer">
+    <option value="">All customers</option>
+    {% for c in customers %}<option value="{{ c.customer_id }}" {{ "selected" if filters.customer == c.customer_id|string }}>{{ c.customer_name }}</option>{% endfor %}
+  </select>
+  <label class="muted" style="font-weight:500">From <input type="date" name="from" value="{{ filters.from }}"></label>
+  <label class="muted" style="font-weight:500">To <input type="date" name="to" value="{{ filters.to }}"></label>
+  <a class="btn btn-outline btn-sm" href="/orders">Clear</a>
+</form>
+
+<div class="card" id="data-region">
+  <div class="card-body flush table-wrap">
+    {% if orders %}
+    <table class="table">
+      <thead><tr><th>Order</th><th>Customer</th><th>Order date</th><th>Delivery by</th><th>Products</th><th class="num">Total</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+        {% for o in orders %}
+        <tr>
+          <td><a href="/orders/{{ o.id }}"><strong>{{ o.order_number }}</strong></a></td>
+          <td>{{ o.customer_name }}</td>
+          <td class="nowrap">{{ o.order_date | nice_date }}</td>
+          <td class="nowrap">{{ o.required_delivery_date | nice_date }}</td>
+          <td class="cell-sub" style="max-width:280px">{{ o.products }}</td>
+          <td class="num nowrap">{{ o.total_amount | money }}</td>
+          <td>{{ badge(o.status) }}</td>
+          <td><div class="row-actions"><a class="btn btn-outline btn-icon btn-sm" href="/orders/{{ o.id }}" title="View order">{{ icon("eye", 15) }}</a></div></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% elif filters.q or filters.status or filters.customer or filters.from or filters.to %}
+      {{ empty_state("No orders match these filters", "Change or clear the filters above.", "search") }}
+    {% else %}
+      {{ empty_state("No orders yet", "Create the first customer order to get started.", "clipboard") }}
+    {% endif %}
+  </div>
+</div>
+
+{% if can("salesman", "factory_admin", "owner") %}{% include "_order_modal.html" %}{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/crud.js') }}"></script>
+<script src="{{ url_for('static', filename='js/orders.js') }}"></script>
+{% endblock %}

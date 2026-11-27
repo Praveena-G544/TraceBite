@@ -1,0 +1,45 @@
+{# New / edit order form with several product lines. Needs: customers, catalog. Handled by static/js/orders.js #}
+<datalist id="productList">{% for name in catalog %}<option value="{{ name }}">{% endfor %}</datalist>
+<script type="application/json" id="product-catalog">{{ catalog | tojson }}</script>
+
+<div class="modal-backdrop" id="orderModal" role="dialog" aria-modal="true" aria-labelledby="orderModalTitle">
+  <div class="modal wide">
+    <div class="modal-head">
+      <h2 class="modal-title" id="orderModalTitle">New customer order</h2>
+      <button class="modal-close" type="button" data-modal-close aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <form id="orderForm">
+        <input type="hidden" name="id">
+        <div class="form-error flash danger" hidden></div>
+        <div class="form-grid">
+          <div class="form-group"><label for="o-customer">Customer <span class="req">*</span></label>
+            <select id="o-customer" name="customer_id" required>
+              <option value="">Select customer…</option>
+              {% for c in customers %}<option value="{{ c.customer_id }}">{{ c.customer_name }}</option>{% endfor %}
+            </select></div>
+          <div class="form-group"><label for="o-date">Order date <span class="req">*</span></label>
+            <input id="o-date" name="order_date" type="date" required></div>
+          <div class="form-group"><label for="o-delivery">Required delivery date <span class="req">*</span></label>
+            <input id="o-delivery" name="required_delivery_date" type="date" required></div>
+          <div class="form-group full"><label for="o-notes">Notes</label>
+            <input id="o-notes" name="notes" maxlength="500" placeholder="Optional"></div>
+        </div>
+
+        <div class="mt-2" data-items-section>
+          <h3 class="mb-2">Products</h3>
+          <div class="item-head"><span>Product</span><span>Quantity</span><span>Unit</span><span>Unit price</span><span style="text-align:right">Line total</span><span></span></div>
+          <div id="order-items"></div>
+          <button class="btn btn-outline btn-sm" type="button" data-add-item>{{ icon("plus", 14) }} Add product</button>
+          <div class="total-line"><span>Order total</span><span id="order-total">Rs. 0.00</span></div>
+        </div>
+        <p class="form-hint mt-1" data-items-note hidden>Products can only be changed while the order is Pending or Confirmed and no batch has been planned.</p>
+
+        <div class="form-actions">
+          <button class="btn btn-outline" type="button" data-modal-close>Cancel</button>
+          <button class="btn" type="submit">Save order</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>

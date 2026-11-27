@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block page_title %}Log in{% endblock %}
+{% block content %}
+<div class="auth-card card" style="padding:28px">
+  <div class="brand"><span class="brand-mark">TB</span><span><span class="brand-name">{{ app_name }}</span><br><span class="brand-sub">{{ app_tagline }}</span></span></div>
+  <form method="post" action="/login" autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="next" value="{{ next_url }}">
+    <div class="form-group"><label for="email">Email ID</label><input id="email" name="email" type="email" placeholder="name@tracebite.com" autocomplete="username" required autofocus></div>
+    <div class="form-group mt-2"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required></div>
+    <div class="form-actions" style="justify-content:stretch"><button class="btn" style="width:100%;justify-content:center" type="submit">Log in</button></div>
+  </form>
+  <p class="muted text-center mt-2" style="font-size:.78rem;margin-bottom:0">{{ disclaimer }}</p>
+</div>
+{% endblock %}

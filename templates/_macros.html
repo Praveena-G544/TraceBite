@@ -1,0 +1,14 @@
+{# Small reusable pieces.  {% from "_macros.html" import badge, empty_state %} #}
+{% from "_icons.html" import icon %}
+
+{% macro badge(text) -%}
+<span class="badge status-{{ text|status_slug }}">{{ text }}</span>
+{%- endmacro %}
+
+{% macro empty_state(title, message="", icon_name="inbox") -%}
+<div class="empty">
+  {{ icon(icon_name, 34) }}
+  <strong>{{ title }}</strong>
+  {% if message %}<span>{{ message }}</span>{% endif %}
+</div>
+{%- endmacro %}

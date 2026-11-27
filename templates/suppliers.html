@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import empty_state %}
+{% block page_title %}Suppliers{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div><h1>Suppliers</h1><p>Who you buy raw materials and packaging from.</p></div>
+  <div class="page-actions">
+    {% if can("owner") %}
+    <button class="btn" type="button" data-crud-open data-modal="supplierModal">{{ icon("plus", 16) }} Add supplier</button>
+    {% endif %}
+  </div>
+</div>
+
+<form class="toolbar" data-live-filter action="/suppliers" role="search">
+  <input type="search" name="q" value="{{ q }}" placeholder="Search name, phone, email, materials or ID…" style="min-width:300px" aria-label="Search suppliers">
+  <a class="btn btn-outline btn-sm" href="/suppliers">Clear</a>
+</form>
+
+<div class="card" id="data-region">
+  <div class="card-body flush table-wrap">
+    {% if suppliers %}
+    <table class="table">
+      <thead><tr><th>ID</th><th>Supplier</th><th>Contact</th><th>Email</th><th>Supplied materials</th><th class="num">Materials</th><th></th></tr></thead>
+      <tbody>
+        {% for s in suppliers %}
+        <tr>
+          <td class="nowrap muted">{{ s.id | code("S") }}</td>
+          <td><a href="/suppliers/{{ s.id }}"><strong>{{ s.supplier_name }}</strong></a>
+              {% if s.address %}<div class="cell-sub">{{ s.address }}</div>{% endif %}</td>
+          <td class="nowrap">{{ s.contact_number }}</td>
+          <td>{{ s.email or "–" }}</td>
+          <td>{{ s.supplied_material_details or "–" }}</td>
+          <td class="num">{{ s.material_count }}</td>
+          <td>
+            <div class="row-actions">
+              <a class="btn btn-outline btn-icon btn-sm" href="/suppliers/{{ s.id }}" title="View supplied materials">{{ icon("eye", 15) }}</a>
+              {% if can("owner") %}
+              <button class="btn btn-outline btn-icon btn-sm" type="button" title="Edit" data-crud-open data-modal="supplierModal" data-record='{{ s | tojson }}'>{{ icon("edit", 15) }}</button>
+              <button class="btn btn-outline btn-icon btn-sm danger" type="button" title="Delete" data-crud-delete data-url="/api/suppliers/{{ s.id }}"
+                      data-confirm="Delete supplier {{ s.supplier_name }}? This cannot be undone.">{{ icon("trash", 15) }}</button>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% elif q %}
+      {{ empty_state("No suppliers match your search", "Try a different name or material.", "search") }}
+    {% else %}
+      {{ empty_state("No suppliers yet", "Add a supplier, then link raw materials to it in Inventory.", "truck") }}
+    {% endif %}
+  </div>
+</div>
+
+{% if can("owner") %}
+<div class="modal-backdrop" id="supplierModal" role="dialog" aria-modal="true" aria-labelledby="supplierModalTitle">
+  <div class="modal">
+    <div class="modal-head">
+      <h2 class="modal-title" id="supplierModalTitle" data-title-create="Add supplier" data-title-edit="Edit supplier">Add supplier</h2>
+      <button class="modal-close" type="button" data-modal-close aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <form data-crud-form data-create-url="/api/suppliers" data-update-url="/api/suppliers/{id}">
+        <input type="hidden" name="id">
+        <div class="form-error flash danger" hidden></div>
+        <div class="form-grid">
+          <div class="form-group full"><label for="s-name">Supplier name <span class="req">*</span></label>
+            <input id="s-name" name="supplier_name" maxlength="120" required></div>
+          <div class="form-group"><label for="s-phone">Contact number <span class="req">*</span></label>
+            <input id="s-phone" name="contact_number" maxlength="20" required></div>
+          <div class="form-group"><label for="s-email">Email</label>
+            <input id="s-email" name="email" type="email" maxlength="254"></div>
+          <div class="form-group full"><label for="s-address">Address</label>
+            <textarea id="s-address" name="address" maxlength="300" rows="2"></textarea></div>
+          <div class="form-group full"><label for="s-details">Supplied material details</label>
+            <textarea id="s-details" name="supplied_material_details" maxlength="500" rows="2" placeholder="e.g. Wheat flour, sugar, rolled oats"></textarea></div>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-outline" type="button" data-modal-close>Cancel</button>
+          <button class="btn" type="submit">Save supplier</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}<script src="{{ url_for('static', filename='js/crud.js') }}"></script>{% endblock %}

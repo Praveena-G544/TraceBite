@@ -1,0 +1,541 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import badge, empty_state %}
+{% block page_title %}Dashboard{% endblock %}
+
+{% block head %}
+  {% if role_view != "salesman" %}
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>{{ title }}</h1>
+    <p>{{ subtitle }}</p>
+  </div>
+  <div class="page-actions">
+    <button class="btn btn-outline" type="button" id="refresh-dashboard">{{ icon("refresh", 16) }} Refresh</button>
+    {% if role_view == "salesman" %}
+      <a class="btn" href="/orders?new=1">{{ icon("plus", 16) }} New order</a>
+    {% elif role_view == "factory_admin" %}
+      <a class="btn" href="/orders">{{ icon("clipboard", 16) }} Orders</a>
+      <a class="btn btn-outline" href="/invoices">{{ icon("file-text", 16) }} GST Invoices</a>
+    {% elif role_view == "production_supervisor" %}
+      <a class="btn" href="/production">{{ icon("factory", 16) }} Production</a>
+      <a class="btn btn-outline" href="/inventory">{{ icon("package", 16) }} Inventory</a>
+    {% elif role_view == "accountant" %}
+      <a class="btn" href="/reports">{{ icon("bar-chart", 16) }} Reports &amp; Audit</a>
+    {% else %}
+      <a class="btn" href="/orders">{{ icon("clipboard", 16) }} View orders</a>
+      <a class="btn btn-outline" href="/reports">{{ icon("bar-chart", 16) }} Reports</a>
+    {% endif %}
+  </div>
+</div>
+
+<!-- KPI cards: values come from SQL queries in routes/dashboard.py -->
+<div class="kpi-grid">
+  {% for k in kpis %}
+  <a class="card kpi" href="{{ k.href }}" data-kpi="{{ k.key }}">
+    <span class="kpi-top">
+      <span class="kpi-icon tone-{{ k.tone }}">{{ icon(k.icon, 20) }}</span>
+      <span class="kpi-label">{{ k.label }}</span>
+    </span>
+    <span class="kpi-value">{{ k.value }}</span>
+    <span class="kpi-sub">{{ k.sub }}</span>
+  </a>
+  {% endfor %}
+</div>
+
+{# ===================================================================
+   SALESMAN VIEW (mobile-first, own orders + customer-wise sales only)
+   =================================================================== #}
+{% if role_view == "salesman" %}
+<div class="dash-grid">
+  <div class="card span-6">
+    <div class="card-head"><h2>Customer-wise sales</h2><a href="/customers" class="hint">All customers</a></div>
+    <div class="card-body flush table-wrap">
+      {% if customer_sales %}
+      <table class="table">
+        <thead><tr><th>Customer</th><th class="num">Orders</th><th class="num">Delivered</th><th class="num">Sales</th></tr></thead>
+        <tbody>
+          {% for c in customer_sales %}
+          <tr>
+            <td><a href="/customers/{{ c.customer_id }}"><strong>{{ c.customer_name }}</strong></a></td>
+            <td class="num">{{ c.orders }}</td>
+            <td class="num">{{ c.delivered }}</td>
+            <td class="num nowrap">{{ c.total_sales | money }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      {{ empty_state("No customer sales yet", "Submit an order to see customer-wise sales.", "users") }}
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card span-6">
+    <div class="card-head"><h2>My recent orders</h2><a href="/orders" class="hint">View all</a></div>
+    <div class="card-body flush table-wrap">
+      {% if orders %}
+      <table class="table">
+        <thead><tr><th>Order</th><th>Customer</th><th>Delivery by</th><th class="num">Total</th><th>Status</th></tr></thead>
+        <tbody>
+          {% for o in orders %}
+          <tr>
+            <td><a href="/orders/{{ o.order_id }}"><strong>{{ o.order_number }}</strong></a></td>
+            <td>{{ o.customer_name }}</td>
+            <td class="nowrap">{{ o.required_delivery_date | nice_date }}</td>
+            <td class="num nowrap">{{ o.total_amount | money }}</td>
+            <td>{{ badge(o.status) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      {{ empty_state("No orders yet", "Tap New order to submit your first order.", "clipboard") }}
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{# ===================================================================
+   FACTORY ADMIN VIEW (orders to verify, low stock, open invoices)
+   =================================================================== #}
+{% elif role_view == "factory_admin" %}
+<div class="dash-grid">
+  <div class="card span-5">
+    <div class="card-head"><h2>Order status</h2><span class="hint">All orders</span></div>
+    <div class="card-body">
+      <div class="chart-box"><canvas id="orderStatusChart"></canvas></div>
+      <div id="orderStatusChart-empty" hidden>{{ empty_state("No orders yet", "Orders will appear here once submitted.") }}</div>
+    </div>
+  </div>
+  <div class="card span-7">
+    <div class="card-head"><h2>Orders to verify &amp; recent orders</h2><a href="/orders" class="hint">Manage all orders</a></div>
+    <div class="card-body flush table-wrap">
+      {% if orders %}
+      <table class="table">
+        <thead><tr><th>Order</th><th>Customer</th><th>Date</th><th class="num">Total</th><th>Status</th></tr></thead>
+        <tbody>
+          {% for o in orders %}
+          <tr>
+            <td><a href="/orders/{{ o.order_id }}"><strong>{{ o.order_number }}</strong></a></td>
+            <td>{{ o.customer_name }}</td>
+            <td class="nowrap">{{ o.order_date | nice_date }}</td>
+            <td class="num nowrap">{{ o.total_amount | money }}</td>
+            <td>{{ badge(o.status) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      {{ empty_state("No orders yet", "Incoming salesman orders appear here.", "clipboard") }}
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="dash-grid">
+  <div class="card span-6">
+    <div class="card-head"><h2>Low-stock materials</h2><a href="/inventory?status=low" class="hint">Check stock</a></div>
+    <div class="card-body flush">
+      {% if low_stock %}
+      <ul class="list">
+        {% for m in low_stock %}
+        <li>
+          <div><a href="/inventory/{{ m.material_id }}"><strong>{{ m.material_name }}</strong></a>
+            <div class="meta">{{ m.supplier_name or "No supplier" }}</div></div>
+          <div style="text-align:right">
+            <div class="nowrap">{{ "{:g}".format(m.quantity) }} / {{ "{:g}".format(m.min_stock_level) }} {{ m.unit }}</div>
+            <div class="meta">short by {{ "{:g}".format(m.shortage) }}</div>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      {{ empty_state("Stock levels are healthy", "No material is below its minimum level.", "check-circle") }}
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card span-6">
+    <div class="card-head"><h2>Open &amp; overdue invoices</h2><a href="/payments" class="hint">Record payment</a></div>
+    <div class="card-body flush table-wrap">
+      {% if open_invoices %}
+      <table class="table">
+        <thead><tr><th>Invoice</th><th>Customer</th><th>Due</th><th class="num">Balance</th><th>Status</th></tr></thead>
+        <tbody>
+          {% for i in open_invoices %}
+          <tr>
+            <td><a href="/invoices/{{ i.invoice_id }}"><strong>{{ i.invoice_number }}</strong></a></td>
+            <td>{{ i.customer_name }}</td>
+            <td class="nowrap">{{ i.due_date | nice_date }}</td>
+            <td class="num nowrap neg">{{ i.balance | money }}</td>
+            <td>{{ badge(i.status) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      {{ empty_state("No open dues", "All invoices are paid.", "check-circle") }}
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{# ===================================================================
+   PRODUCTION SUPERVISOR VIEW (runs, output/wastage, raw material stock)
+   =================================================================== #}
+{% elif role_view == "production_supervisor" %}
+<div class="dash-grid">
+  <div class="card span-6">
+    <div class="card-head"><h2>Production overview</h2><span class="hint">Planned vs produced, latest batches</span></div>
+    <div class="card-body">
+      <div class="chart-box"><canvas id="productionChart"></canvas></div>
+      <div id="productionChart-empty" hidden>{{ empty_state("No production batches yet", "Create a batch to see output here.", "factory") }}</div>
+    </div>
+  </div>
+
+  <div class="card span-6">
+    <div class="card-head"><h2>Production runs</h2><a href="/production" class="hint">All batches</a></div>
+    <div class="card-body flush table-wrap">
+      {% if batches %}
+      <table class="table">
+        <thead><tr><th>Batch</th><th>Product</th><th class="num">Planned</th><th class="num">Output</th><th class="num">Wastage</th><th>Status</th></tr></thead>
+        <tbody>
+          {% for b in batches %}
+          <tr>
+            <td><a href="/production/{{ b.batch_id }}"><strong>{{ b.batch_code }}</strong></a></td>
+            <td>{{ b.product_name }}</td>
+            <td class="num">{{ b.planned_quantity | qty }}</td>
+            <td class="num">{{ b.actual_quantity | qty }}</td>
+            <td class="num {{ 'neg' if b.wastage_quantity > 0 }}">{{ b.wastage_quantity | qty }}</td>
+            <td>{{ badge(b.status) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      {{ empty_state("No batches yet", "Log a production batch to get started.", "factory") }}
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="dash-grid">
+  <div class="card span-6">
+    <div class="card-head"><h2>Inventory overview</h2><a href="/inventory" class="hint">Receipts &amp; issues</a></div>
+    <div class="card-body flush">
+      {% for m in inventory %}
+      <div class="stock-row">
+        <div class="stock-top">
+          <a href="/inventory/{{ m.material_id }}">{{ m.name }}</a>
+          <span class="muted nowrap">{{ "{:,.1f}".format(m.quantity).rstrip("0").rstrip(".") }} {{ m.unit }}
+            <span class="badge status-{{ m.state }}" style="margin-left:6px">{{ {"low": "Low", "watch": "Watch", "ok": "OK"}[m.state] }}</span></span>
+        </div>
+        <div class="progress {{ m.state }}"><span style="width:{{ m.percent }}%"></span></div>
+      </div>
+      {% else %}
+      {{ empty_state("No materials yet", "Add raw materials in Inventory.", "package") }}
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="card span-6">
+    <div class="card-head"><h2>Low-stock alerts</h2><span class="badge status-{{ 'low' if low_stock else 'ok' }}">{{ low_stock|length }}</span></div>
+    <div class="card-body flush">
+      {% if low_stock %}
+      <ul class="list">
+        {% for m in low_stock %}
+        <li>
+          <div><a href="/inventory/{{ m.material_id }}"><strong>{{ m.material_name }}</strong></a>
+            <div class="meta">{{ m.supplier_name or "No supplier" }}</div></div>
+          <div style="text-align:right">
+            <div class="nowrap">{{ "{:g}".format(m.quantity) }} / {{ "{:g}".format(m.min_stock_level) }} {{ m.unit }}</div>
+            <div class="meta">short by {{ "{:g}".format(m.shortage) }}</div>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      {{ empty_state("Stock levels are healthy", "No material is below its minimum level.", "check-circle") }}
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{# ===================================================================
+   ACCOUNTANT / AUDITOR VIEW (read-only reports + exports)
+   =================================================================== #}
+{% elif role_view == "accountant" %}
+<div class="dash-grid">
+  <div class="card span-6">
+    <div class="card-head"><h2>Invoiced vs collected</h2><span class="hint">Monthly comparison</span></div>
+    <div class="card-body">
+      <div class="chart-box"><canvas id="moneyChart"></canvas></div>
+      <div id="moneyChart-empty" hidden>{{ empty_state("No billing data yet", "Invoices and payments will appear here.") }}</div>
+    </div>
+  </div>
+
+  <div class="card span-6">
+    <div class="card-head"><h2>Reports &amp; CSV exports</h2><a href="/reports" class="hint">All reports</a></div>
+    <div class="card-body flush">
+      <ul class="list">
+        {% for slug, title, desc in quick_reports %}
+        <li>
+          <div><a href="/reports/{{ slug }}"><strong>{{ title }}</strong></a><div class="meta">{{ desc }}</div></div>
+          <div class="action-bar">
+            <a class="btn btn-outline btn-sm" href="/reports/{{ slug }}?format=csv">CSV</a>
+            <a class="btn btn-outline btn-sm" href="/reports/{{ slug }}">View</a>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+</div>
+
+<div class="dash-grid">
+  <div class="card span-6">
+    <div class="card-head"><h2>Outstanding &amp; overdue invoices</h2><a href="/reports/outstanding" class="hint">Full report</a></div>
+    <div class="card-body flush table-wrap">
+      {% if open_invoices %}
+      <table class="table">
+        <thead><tr><th>Invoice</th><th>Customer</th><th>Due</th><th class="num">Balance</th><th>Status</th></tr></thead>
+        <tbody>
+          {% for i in open_invoices %}
+          <tr>
+            <td><a href="/invoices/{{ i.invoice_id }}"><strong>{{ i.invoice_number }}</strong></a></td>
+            <td>{{ i.customer_name }}</td>
+            <td class="nowrap">{{ i.due_date | nice_date }}</td>
+            <td class="num nowrap neg">{{ i.balance | money }}</td>
+            <td>{{ badge(i.status) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      {{ empty_state("No open dues", "All invoices are paid.", "check-circle") }}
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card span-6">
+    <div class="card-head"><h2>Recent audit activities</h2><a href="/reports/audit" class="hint">Full audit log</a></div>
+    <div class="card-body flush">
+      {% if activities %}
+      <ul class="list">
+        {% for a in activities %}
+        <li class="activity">
+          <span class="dot {{ a.action|lower }}"></span>
+          <div>
+            <div>{{ a.details or (a.action ~ " on " ~ a.table_name) }}</div>
+            <div class="meta">{{ a.actor }} · {{ a.log_time | nice_datetime }}</div>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      {{ empty_state("No activity yet", "Audit events appear here.") }}
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{# ===================================================================
+   OWNER VIEW (today's orders, stock levels, variance alerts, cost/packet, dues)
+   =================================================================== #}
+{% else %}
+<div class="dash-grid">
+  <div class="card span-5">
+    <div class="card-head"><h2>Order status</h2><span class="hint">All orders</span></div>
+    <div class="card-body">
+      <div class="chart-box"><canvas id="orderStatusChart"></canvas></div>
+      <div id="orderStatusChart-empty" hidden>{{ empty_state("No orders yet", "Orders will appear here once they are created.") }}</div>
+    </div>
+  </div>
+  <div class="card span-7">
+    <div class="card-head"><h2>Production overview</h2><span class="hint">Planned vs produced, latest batches</span></div>
+    <div class="card-body">
+      <div class="chart-box"><canvas id="productionChart"></canvas></div>
+      <div id="productionChart-empty" hidden>{{ empty_state("No production batches yet", "Create a batch to see output here.", "factory") }}</div>
+    </div>
+  </div>
+</div>
+
+<div class="dash-grid">
+  <div class="card span-6">
+    <div class="card-head"><h2>Variance alerts</h2><span class="badge status-{{ 'low' if (variance_batches or unread_alerts_list) else 'ok' }}">{{ (variance_batches|length) + (unread_alerts_list|length) }}</span></div>
+    <div class="card-body flush">
+      {% if variance_batches or unread_alerts_list %}
+      <ul class="list">
+        {% for b in variance_batches %}
+        {% set diff = b.actual_quantity - b.planned_quantity %}
+        <li>
+          <div>
+            <a href="/production/{{ b.batch_id }}"><strong>{{ b.batch_code }}</strong> · {{ b.product_name }}</a>
+            <div class="meta">Planned {{ b.planned_quantity | qty }} · Produced {{ b.actual_quantity | qty }} · Wastage {{ b.wastage_quantity | qty }}</div>
+          </div>
+          <span class="badge status-{{ 'critical' if b.wastage_quantity > 0 or diff < 0 else 'watch' }}">
+            {% if diff != 0 %}{{ "+" if diff > 0 }}{{ diff | qty }} var{% else %}Wastage {{ b.wastage_quantity | qty }}{% endif %}
+          </span>
+        </li>
+        {% endfor %}
+        {% for a in unread_alerts_list %}
+        <li>
+          <div><div>{{ a.message }}</div><div class="meta">{{ a.created_at | nice_datetime }}</div></div>
+          <span class="badge status-{{ a.severity | status_slug }}">{{ a.severity }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      {{ empty_state("No variance alerts", "No production variance or unread system alerts.", "check-circle") }}
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card span-6">
+    <div class="card-head"><h2>Cost per packet</h2><a href="/reports/production" class="hint">Full production report</a></div>
+    <div class="card-body flush table-wrap">
+      {% if cost_rows %}
+      <table class="table">
+        <thead><tr><th>Batch</th><th>Product</th><th class="num">Produced</th><th class="num">Material cost</th><th class="num">Cost / packet</th></tr></thead>
+        <tbody>
+          {% for c in cost_rows %}
+          <tr>
+            <td><a href="/production/{{ c.batch_id }}"><strong>{{ c.batch_code }}</strong></a></td>
+            <td>{{ c.product_name }}</td>
+            <td class="num">{{ c.actual_quantity | qty }}</td>
+            <td class="num">{{ c.material_cost | money }}</td>
+            <td class="num nowrap"><strong>{{ c.cost_per_packet | money }}</strong></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      {{ empty_state("No completed batches yet", "Cost per packet appears once batches complete.", "factory") }}
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="dash-grid">
+  <div class="card span-4">
+    <div class="card-head"><h2>Stock levels</h2><a href="/inventory" class="hint">All materials</a></div>
+    <div class="card-body flush">
+      {% for m in inventory %}
+      <div class="stock-row">
+        <div class="stock-top">
+          <a href="/inventory/{{ m.material_id }}">{{ m.name }}</a>
+          <span class="muted nowrap">{{ "{:,.1f}".format(m.quantity).rstrip("0").rstrip(".") }} {{ m.unit }}
+            <span class="badge status-{{ m.state }}" style="margin-left:6px">{{ {"low": "Low", "watch": "Watch", "ok": "OK"}[m.state] }}</span></span>
+        </div>
+        <div class="progress {{ m.state }}"><span style="width:{{ m.percent }}%"></span></div>
+      </div>
+      {% else %}
+      {{ empty_state("No materials yet", "Add raw materials in Inventory.", "package") }}
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="card span-4">
+    <div class="card-head"><h2>Low-stock alerts</h2><span class="badge status-{{ 'low' if low_stock else 'ok' }}">{{ low_stock|length }}</span></div>
+    <div class="card-body flush">
+      {% if low_stock %}
+      <ul class="list">
+        {% for m in low_stock %}
+        <li>
+          <div><a href="/inventory/{{ m.material_id }}"><strong>{{ m.material_name }}</strong></a>
+            <div class="meta">{{ m.supplier_name or "No supplier" }}</div></div>
+          <div style="text-align:right">
+            <div class="nowrap">{{ "{:g}".format(m.quantity) }} / {{ "{:g}".format(m.min_stock_level) }} {{ m.unit }}</div>
+            <div class="meta">short by {{ "{:g}".format(m.shortage) }}</div>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      {{ empty_state("Stock levels are healthy", "No material is below its minimum level.", "check-circle") }}
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card span-4">
+    <div class="card-head"><h2>Outstanding dues</h2><a href="/payments" class="hint">All payments</a></div>
+    <div class="card-body flush">
+      {% if open_invoices %}
+      <ul class="list">
+        {% for i in open_invoices %}
+        <li>
+          <div><a href="/invoices/{{ i.invoice_id }}"><strong>{{ i.invoice_number }}</strong></a>
+            <div class="meta">{{ i.customer_name }} · due {{ i.due_date | nice_date }}</div></div>
+          <div style="text-align:right">
+            <div class="nowrap neg">{{ i.balance | money }}</div>
+            <div>{{ badge(i.status) }}</div>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      {{ empty_state("No outstanding dues", "Every invoice is fully paid.", "check-circle") }}
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="dash-grid">
+  <div class="card span-7">
+    <div class="card-head"><h2>Today's &amp; recent orders</h2><a href="/orders" class="hint">View all orders</a></div>
+    <div class="card-body flush table-wrap">
+      {% if orders %}
+      <table class="table">
+        <thead><tr><th>Order</th><th>Customer</th><th>Order date</th><th>Delivery by</th><th class="num">Total</th><th>Status</th></tr></thead>
+        <tbody>
+          {% for o in orders %}
+          <tr>
+            <td><a href="/orders/{{ o.order_id }}"><strong>{{ o.order_number }}</strong></a></td>
+            <td>{{ o.customer_name }}</td>
+            <td class="nowrap">{{ o.order_date | nice_date }}{% if o.order_date == today %} <span class="badge status-info">Today</span>{% endif %}</td>
+            <td class="nowrap">{{ o.required_delivery_date | nice_date }}</td>
+            <td class="num">{{ o.total_amount | money }}</td>
+            <td>{{ badge(o.status) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      {{ empty_state("No orders yet", "Create your first customer order to get started.", "clipboard") }}
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card span-5">
+    <div class="card-head"><h2>Recent activities</h2><a href="/reports/audit" class="hint">Audit log</a></div>
+    <div class="card-body flush">
+      {% if activities %}
+      <ul class="list">
+        {% for a in activities %}
+        <li class="activity">
+          <span class="dot {{ a.action|lower }}"></span>
+          <div>
+            <div>{{ a.details or (a.action ~ " on " ~ a.table_name) }}</div>
+            <div class="meta">{{ a.actor }} · {{ a.log_time | nice_datetime }}</div>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      {{ empty_state("No activity yet", "Actions will be listed here as people work.") }}
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+  <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+{% endblock %}

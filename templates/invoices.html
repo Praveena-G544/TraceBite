@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import badge, empty_state %}
+{% block page_title %}Invoices{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div><h1>GST Invoices</h1><p>Raise GST invoices for confirmed orders. The status follows payments automatically.</p></div>
+  <div class="page-actions">
+    {% if can("factory_admin", "owner") %}
+    <button class="btn" type="button" data-crud-open data-modal="invoiceModal">{{ icon("plus", 16) }} Raise GST invoice</button>
+    {% endif %}
+  </div>
+</div>
+
+<form class="toolbar" data-live-filter action="/invoices" role="search">
+  <input type="search" name="q" value="{{ filters.q }}" placeholder="Search invoice, order or customer…" style="min-width:250px" aria-label="Search invoices">
+  <select name="status" aria-label="Status">
+    <option value="">All statuses</option>
+    {% for s in INVOICE_STATUSES %}<option {{ "selected" if filters.status == s }}>{{ s }}</option>{% endfor %}
+  </select>
+  <select name="customer" aria-label="Customer">
+    <option value="">All customers</option>
+    {% for c in customers %}<option value="{{ c.customer_id }}" {{ "selected" if filters.customer == c.customer_id|string }}>{{ c.customer_name }}</option>{% endfor %}
+  </select>
+  <label class="muted" style="font-weight:500">From <input type="date" name="from" value="{{ filters.from }}"></label>
+  <label class="muted" style="font-weight:500">To <input type="date" name="to" value="{{ filters.to }}"></label>
+  <a class="btn btn-outline btn-sm" href="/invoices">Clear</a>
+</form>
+
+<div id="data-region">
+  <div class="mini-grid">
+    <div class="card mini"><span class="kpi-label">Invoices</span><span class="kpi-value">{{ summary.total }}</span></div>
+    <div class="card mini"><span class="kpi-label">Total billed</span><span class="kpi-value">{{ summary.billed | money }}</span></div>
+    <div class="card mini"><span class="kpi-label">Outstanding</span><span class="kpi-value {{ 'neg' if outstanding > 0.005 }}">{{ outstanding | money }}</span></div>
+    <div class="card mini"><span class="kpi-label">Overdue invoices</span><span class="kpi-value {{ 'neg' if summary.overdue }}">{{ summary.overdue }}</span></div>
+  </div>
+
+  <div class="card">
+    <div class="card-body flush table-wrap">
+      {% if invoices %}
+      <table class="table">
+        <thead><tr><th>Invoice</th><th>Order</th><th>Customer</th><th>Date</th><th>Due</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Balance</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+          {% for i in invoices %}
+          {% set balance = (i.total_amount - i.paid) | round(2) %}
+          <tr>
+            <td><a href="/invoices/{{ i.id }}"><strong>{{ i.invoice_number }}</strong></a></td>
+            <td>{% if can("salesman", "factory_admin", "owner") %}<a href="/orders/{{ i.order_id }}">{{ i.order_number }}</a>{% elif can("accountant") %}<a href="/reports/trace/{{ i.order_id }}">{{ i.order_number }}</a>{% else %}{{ i.order_number }}{% endif %}</td>
+            <td>{{ i.customer_name }}</td>
+            <td class="nowrap">{{ i.invoice_date | nice_date }}</td>
+            <td class="nowrap">{{ i.due_date | nice_date }}</td>
+            <td class="num nowrap">{{ i.total_amount | money }}</td>
+            <td class="num nowrap">{{ i.paid | money }}</td>
+            <td class="num nowrap {{ 'neg' if balance > 0.005 }}">{{ balance | money }}</td>
+            <td>{{ badge(i.status) }}</td>
+            <td>
+              <div class="row-actions">
+                <a class="btn btn-outline btn-icon btn-sm" href="/invoices/{{ i.id }}" title="View / print invoice">{{ icon("eye", 15) }}</a>
+                {% if can("factory_admin", "owner") and balance > 0.005 %}
+                <button class="btn btn-outline btn-icon btn-sm" type="button" title="Record payment" data-crud-open data-modal="paymentModal"
+                        data-defaults='{"invoice_id": {{ i.id }}, "amount": {{ balance }}}'>{{ icon("credit-card", 15) }}</button>
+                {% endif %}
+                {% if can("factory_admin", "owner") and i.paid == 0 %}
+                <button class="btn btn-outline btn-icon btn-sm danger" type="button" title="Delete invoice" data-crud-delete data-url="/api/invoices/{{ i.id }}"
+                        data-confirm="Delete invoice {{ i.invoice_number }}? The order can be invoiced again afterwards.">{{ icon("trash", 15) }}</button>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% elif filters.q or filters.status or filters.customer or filters.from or filters.to %}
+        {{ empty_state("No invoices match these filters", "Change or clear the filters above.", "search") }}
+      {% else %}
+        {{ empty_state("No invoices yet", "Generate an invoice from a confirmed order.", "file-text") }}
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{% if can("factory_admin", "owner") %}
+<script type="application/json" id="invoice-orders-data">{{ order_totals | tojson }}</script>
+<div class="modal-backdrop" id="invoiceModal" role="dialog" aria-modal="true" aria-labelledby="invoiceModalTitle" data-due-days="{{ due_days }}">
+  <div class="modal">
+    <div class="modal-head">
+      <h2 id="invoiceModalTitle">Generate invoice</h2>
+      <button class="modal-close" type="button" data-modal-close aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <form data-crud-form data-create-url="/api/invoices">
+        <input type="hidden" name="id">
+        <div class="form-error flash danger" hidden></div>
+        <div class="form-grid">
+          <div class="form-group full"><label for="i-order">Order <span class="req">*</span></label>
+            <select id="i-order" name="order_id" required>
+              <option value="">Select order…</option>
+              {% for o in orders %}<option value="{{ o.order_id }}">{{ o.order_number }} – {{ o.customer_name }} ({{ o.status }})</option>{% endfor %}
+            </select>
+            {% if not orders %}<span class="form-hint">No order is waiting for an invoice. Orders must be confirmed (not Pending or Cancelled) and not yet invoiced.</span>{% endif %}</div>
+          <div class="form-group"><label for="i-tax">{{ settings.get("tax_name", "Tax") }} rate (%)</label>
+            <input id="i-tax" name="tax_rate" type="number" step="any" min="0" max="100" data-default="{{ default_tax | round(2) }}"></div>
+          <div class="form-group"><label for="i-date">Invoice date</label>
+            <input id="i-date" name="invoice_date" type="date" data-default="today"></div>
+          <div class="form-group"><label for="i-due">Due date</label>
+            <input id="i-due" name="due_date" type="date"><span class="form-hint">Suggested: {{ due_days }} days after the invoice date.</span></div>
+        </div>
+        <p class="mt-1" id="invoice-preview" style="margin-bottom:0">Select an order to see the amounts.</p>
+        <div class="form-actions">
+          <button class="btn btn-outline" type="button" data-modal-close>Cancel</button>
+          <button class="btn" type="submit">Generate invoice</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% include "_payment_modal.html" %}
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/crud.js') }}"></script>
+<script src="{{ url_for('static', filename='js/invoices.js') }}"></script>
+<script src="{{ url_for('static', filename='js/payments.js') }}"></script>
+{% endblock %}

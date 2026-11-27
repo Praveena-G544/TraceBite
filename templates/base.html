@@ -1,0 +1,120 @@
+{% from "_icons.html" import icon %}
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>{% block title %}{{ self.page_title() }} – {{ app_name }}{% endblock %}</title>
+  {# Apply the saved theme BEFORE the page paints, so there is no white flash. #}
+  <script>
+    (function () {
+      var theme = "light";
+      try {
+        theme = localStorage.getItem("tracebite-theme") ||
+                (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      } catch (e) {}
+      document.documentElement.setAttribute("data-theme", theme);
+    })();
+  </script>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='images/favicon.svg') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  {% block head %}{% endblock %}
+</head>
+<body>
+{% if current_user %}
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar">
+    <a class="brand" href="/dashboard">
+      <span class="brand-mark">TB</span>
+      <span><span class="brand-name">{{ app_name }}</span><br><span class="brand-sub">{{ app_tagline }}</span></span>
+    </a>
+    <nav class="nav" aria-label="Main navigation">
+      {% for label, path, icon_name, heading in nav_items %}
+        {% if heading %}<div class="nav-heading">{{ heading }}</div>{% endif %}
+        <a class="nav-link {% if request.path == path or request.path.startswith(path ~ '/') %}active{% endif %}" href="{{ path }}">
+          {{ icon(icon_name) }}<span>{{ label }}</span>
+        </a>
+      {% endfor %}
+    </nav>
+    <div class="sidebar-foot">
+      <div class="user-line">{{ current_user.username }}</div>
+      <div>{{ current_user.role | role_label }}</div>
+      <form method="post" action="/logout" class="mt-1">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-outline btn-sm" type="submit" style="color:inherit;border-color:rgba(255,255,255,.25)">{{ icon("log-out", 15) }} Log out</button>
+      </form>
+    </div>
+  </aside>
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="app-main">
+    <header class="topbar">
+      <button class="btn btn-icon menu-btn" type="button" data-sidebar-toggle aria-label="Open menu">{{ icon("menu") }}</button>
+      <div class="topbar-title">{% block page_title %}{{ app_name }}{% endblock %}</div>
+      <div class="topbar-spacer"></div>
+
+      <button class="btn btn-icon" type="button" data-theme-toggle aria-label="Switch light or dark theme" title="Switch theme">
+        {{ icon("moon") }}{{ icon("sun") }}
+      </button>
+
+      {% if can("owner", "factory_admin", "production_supervisor") %}
+      <div class="dropdown" id="alerts-dropdown">
+        <button class="btn btn-icon" type="button" data-dropdown-toggle="alerts-dropdown" aria-label="Alerts" title="Alerts">
+          {{ icon("bell") }}
+          {% if unread_alerts.count %}<span class="count-badge" id="alert-count">{{ unread_alerts.count }}</span>{% endif %}
+        </button>
+        <div class="dropdown-menu">
+          <div class="dropdown-head">
+            <strong>Alerts</strong>
+            {% if unread_alerts.count %}<button class="btn btn-outline btn-sm" type="button" data-action="mark-alerts-read">Mark all as read</button>{% endif %}
+          </div>
+          {% if unread_alerts.rows %}
+          <ul class="list">
+            {% for a in unread_alerts.rows %}
+            <li>
+              <div><div>{{ a.message }}</div><div class="meta">{{ a.created_at | nice_datetime }}</div></div>
+              <span class="badge status-{{ a.severity | status_slug }}">{{ a.severity }}</span>
+            </li>
+            {% endfor %}
+          </ul>
+          {% else %}
+          <div class="empty"><strong>All clear</strong><span>No unread alerts.</span></div>
+          {% endif %}
+        </div>
+      </div>
+      {% endif %}
+
+      <div class="user-chip">
+        <span class="avatar">{{ current_user.full_name[:1] }}{{ (current_user.full_name.split()[-1])[:1] if current_user.full_name.split()|length > 1 else "" }}</span>
+        <span class="who">{{ current_user.full_name }}<small>{{ current_user.role | role_label }}</small></span>
+      </div>
+    </header>
+    <main class="content">
+{% else %}
+<button class="btn btn-icon floating-toggle" type="button" data-theme-toggle aria-label="Switch light or dark theme">{{ icon("moon") }}{{ icon("sun") }}</button>
+<main class="auth-shell"><div style="width:100%;display:flex;flex-direction:column;align-items:center">
+{% endif %}
+
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% for category, message in messages %}
+          <div class="flash {{ category }}" role="alert"><span>{{ message }}</span><button type="button" aria-label="Dismiss" data-dismiss>&times;</button></div>
+        {% endfor %}
+      {% endwith %}
+
+      {% block content %}{% endblock %}
+
+{% if current_user %}
+    </main>
+    <footer class="app-footer">{{ disclaimer }}</footer>
+  </div>
+</div>
+{% else %}
+</div></main>
+{% endif %}
+
+<div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+<script src="{{ url_for('static', filename='js/main.js') }}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

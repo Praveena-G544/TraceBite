@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import badge, empty_state %}
+{% block page_title %}Payments{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div><h1>Payments</h1><p>Money received from customers and what is still outstanding.</p></div>
+  <div class="page-actions">
+    {% if can("factory_admin", "owner") %}
+    <button class="btn" type="button" data-crud-open data-modal="paymentModal">{{ icon("plus", 16) }} Record payment</button>
+    {% endif %}
+  </div>
+</div>
+
+<form class="toolbar" data-live-filter action="/payments" role="search">
+  <input type="search" name="q" value="{{ filters.q }}" placeholder="Search invoice, customer, reference…" style="min-width:250px" aria-label="Search payments">
+  <select name="method" aria-label="Payment method">
+    <option value="">All methods</option>
+    {% for m in PAYMENT_METHODS %}<option {{ "selected" if filters.method == m }}>{{ m }}</option>{% endfor %}
+  </select>
+  <label class="muted" style="font-weight:500">From <input type="date" name="from" value="{{ filters.from }}"></label>
+  <label class="muted" style="font-weight:500">To <input type="date" name="to" value="{{ filters.to }}"></label>
+  <a class="btn btn-outline btn-sm" href="/payments">Clear</a>
+</form>
+
+<div id="data-region">
+  <div class="mini-grid">
+    <div class="card mini"><span class="kpi-label">Received (all time)</span><span class="kpi-value pos">{{ summary.received | money }}</span></div>
+    <div class="card mini"><span class="kpi-label">Payments recorded</span><span class="kpi-value">{{ summary.count }}</span></div>
+    <div class="card mini"><span class="kpi-label">Outstanding</span><span class="kpi-value {{ 'neg' if summary.outstanding > 0.005 }}">{{ summary.outstanding | money }}</span></div>
+    <div class="card mini"><span class="kpi-label">Overdue amount</span><span class="kpi-value {{ 'neg' if summary.overdue > 0.005 }}">{{ summary.overdue | money }}</span></div>
+  </div>
+
+  <div class="card mb-2">
+    <div class="card-head"><h2>Outstanding invoices</h2><span class="hint">{{ summary.open }} open</span></div>
+    <div class="card-body flush table-wrap">
+      {% if outstanding %}
+      <table class="table">
+        <thead><tr><th>Invoice</th><th>Customer</th><th>Due</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Balance</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+          {% for i in outstanding %}
+          <tr>
+            <td><a href="/invoices/{{ i.invoice_id }}"><strong>{{ i.invoice_number }}</strong></a></td>
+            <td>{{ i.customer_name }}</td>
+            <td class="nowrap">{{ i.due_date | nice_date }}</td>
+            <td class="num nowrap">{{ i.total_amount | money }}</td>
+            <td class="num nowrap">{{ i.paid | money }}</td>
+            <td class="num nowrap neg">{{ i.balance | money }}</td>
+            <td>{{ badge(i.status) }}</td>
+            <td>{% if can("factory_admin", "owner") %}<div class="row-actions">
+              <button class="btn btn-sm" type="button" data-crud-open data-modal="paymentModal"
+                      data-defaults='{"invoice_id": {{ i.invoice_id }}, "amount": {{ i.balance }}}'>Record payment</button></div>{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}{{ empty_state("Nothing outstanding", "Every invoice is fully paid.", "check-circle") }}{% endif %}
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2>Payment history</h2></div>
+    <div class="card-body flush table-wrap">
+      {% if payments %}
+      <table class="table">
+        <thead><tr><th>ID</th><th>Date</th><th>Invoice</th><th>Customer</th><th>Method</th><th>Reference</th><th class="num">Amount</th><th></th></tr></thead>
+        <tbody>
+          {% for p in payments %}
+          <tr>
+            <td class="nowrap muted">{{ p.id | code("PAY", 4) }}</td>
+            <td class="nowrap">{{ p.payment_date | nice_date }}</td>
+            <td><a href="/invoices/{{ p.invoice_id }}">{{ p.invoice_number }}</a> {{ badge(p.invoice_status) }}</td>
+            <td>{{ p.customer_name }}</td>
+            <td>{{ p.payment_method }}</td>
+            <td>{{ p.reference_number or "–" }}{% if p.notes %}<div class="cell-sub">{{ p.notes }}</div>{% endif %}</td>
+            <td class="num nowrap pos">{{ p.amount | money }}</td>
+            <td>{% if can("factory_admin", "owner") %}<div class="row-actions">
+              <button class="btn btn-outline btn-icon btn-sm" type="button" title="Correct" data-crud-open data-modal="paymentModal" data-record='{{ p | tojson }}'>{{ icon("edit", 15) }}</button>
+              <button class="btn btn-outline btn-icon btn-sm danger" type="button" title="Delete" data-crud-delete data-url="/api/payments/{{ p.id }}"
+                      data-confirm="Delete this payment of {{ p.amount | money }}? The invoice status will be recalculated.">{{ icon("trash", 15) }}</button></div>{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% elif filters.q or filters.method or filters.from or filters.to %}
+        {{ empty_state("No payments match these filters", "Change or clear the filters above.", "search") }}
+      {% else %}{{ empty_state("No payments yet", "Record the first payment against an invoice.", "credit-card") }}{% endif %}
+    </div>
+  </div>
+</div>
+
+{% if can("factory_admin", "owner") %}{% include "_payment_modal.html" %}{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/crud.js') }}"></script>
+<script src="{{ url_for('static', filename='js/payments.js') }}"></script>
+{% endblock %}

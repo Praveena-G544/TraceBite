@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import badge, empty_state %}
+{% block page_title %}Inventory{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div><h1>Raw material inventory</h1><p>Stock levels, receipts and consumption. Every change is kept in the stock history.</p></div>
+  <div class="page-actions">
+    {% if can("production_supervisor", "owner") %}
+    <button class="btn" type="button" data-crud-open data-modal="materialModal">{{ icon("plus", 16) }} Add material</button>
+    {% endif %}
+  </div>
+</div>
+
+<form class="toolbar" data-live-filter action="/inventory" role="search">
+  <input type="search" name="q" value="{{ filters.q }}" placeholder="Search material, category or ID…" style="min-width:260px" aria-label="Search materials">
+  <select name="category" aria-label="Category">
+    <option value="">All categories</option>
+    {% for c in categories %}<option value="{{ c }}" {{ "selected" if filters.category == c }}>{{ c }}</option>{% endfor %}
+  </select>
+  <select name="supplier" aria-label="Supplier">
+    <option value="">All suppliers</option>
+    {% for s in suppliers %}<option value="{{ s.supplier_id }}" {{ "selected" if filters.supplier == s.supplier_id|string }}>{{ s.supplier_name }}</option>{% endfor %}
+  </select>
+  <select name="status" aria-label="Stock status">
+    <option value="">Any stock status</option>
+    <option value="low" {{ "selected" if filters.status == "low" }}>Low stock</option>
+    <option value="ok" {{ "selected" if filters.status == "ok" }}>Healthy stock</option>
+    <option value="expiring" {{ "selected" if filters.status == "expiring" }}>Expired or expiring soon</option>
+  </select>
+  <a class="btn btn-outline btn-sm" href="/inventory">Clear</a>
+</form>
+
+<div id="data-region">
+  <div class="mini-grid">
+    <div class="card mini"><span class="kpi-label">Materials</span><span class="kpi-value">{{ summary.total }}</span></div>
+    <div class="card mini"><span class="kpi-label">Stock value</span><span class="kpi-value">{{ summary.value | money }}</span></div>
+    <div class="card mini"><span class="kpi-label">Low on stock</span><span class="kpi-value {{ 'neg' if summary.low }}">{{ summary.low }}</span></div>
+    <div class="card mini"><span class="kpi-label">Expired / expiring in 30 days</span><span class="kpi-value {{ 'neg' if expiring }}">{{ expiring }}</span></div>
+  </div>
+
+  <div class="card mb-2">
+    <div class="card-body flush table-wrap">
+      {% if materials %}
+      <table class="table">
+        <thead><tr><th>ID</th><th>Material</th><th class="num">In stock</th><th class="num">Minimum</th><th>Supplier</th><th class="num">Unit cost</th><th>Expiry</th><th></th></tr></thead>
+        <tbody>
+          {% for m in materials %}
+          <tr>
+            <td class="nowrap muted">{{ m.id | code("M") }}</td>
+            <td><a href="/inventory/{{ m.id }}"><strong>{{ m.material_name }}</strong></a><div class="cell-sub">{{ m.category }}</div></td>
+            <td class="num nowrap">{{ m.quantity | qty }} {{ m.unit }}
+              <span class="badge status-{{ m.stock_state }}" style="margin-left:6px">{{ {"low": "Low", "watch": "Watch", "ok": "OK"}[m.stock_state] }}</span></td>
+            <td class="num nowrap">{{ m.min_stock_level | qty }} {{ m.unit }}</td>
+            <td>{{ m.supplier_name or "–" }}</td>
+            <td class="num nowrap">{{ m.unit_cost | money }}</td>
+            <td class="nowrap">{% if m.expiry_date %}{{ m.expiry_date | nice_date }}
+              {% if m.expiry_state %}<span class="badge status-{{ m.expiry_state }}">{{ "Expired" if m.expiry_state == "expired" else "Expiring" }}</span>{% endif %}
+              {% else %}<span class="muted">–</span>{% endif %}</td>
+            <td>
+              <div class="row-actions">
+                {% if can("production_supervisor", "owner") %}
+                <button class="btn btn-outline btn-icon btn-sm" type="button" title="Receive stock" data-crud-open data-modal="receiveModal" data-record='{{ m | tojson }}'>{{ icon("plus", 15) }}</button>
+                <button class="btn btn-outline btn-icon btn-sm" type="button" title="Issue stock" data-crud-open data-modal="consumeModal" data-record='{{ m | tojson }}'>{{ icon("minus", 15) }}</button>
+                <button class="btn btn-outline btn-icon btn-sm" type="button" title="Set counted stock" data-crud-open data-modal="adjustModal" data-record='{{ m | tojson }}'>{{ icon("settings", 15) }}</button>
+                {% endif %}
+                <a class="btn btn-outline btn-icon btn-sm" href="/inventory/{{ m.id }}" title="Stock history">{{ icon("clock", 15) }}</a>
+                {% if can("production_supervisor", "owner") %}
+                <button class="btn btn-outline btn-icon btn-sm" type="button" title="Edit details" data-crud-open data-modal="materialModal" data-record='{{ m | tojson }}'>{{ icon("edit", 15) }}</button>
+                {% endif %}
+                {% if can("owner") %}
+                <button class="btn btn-outline btn-icon btn-sm danger" type="button" title="Delete" data-crud-delete data-url="/api/inventory/{{ m.id }}"
+                        data-confirm="Delete material {{ m.material_name }}? This cannot be undone.">{{ icon("trash", 15) }}</button>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% elif filters.q or filters.category or filters.supplier or filters.status %}
+        {{ empty_state("No materials match these filters", "Change or clear the filters above.", "search") }}
+      {% else %}
+        {{ empty_state("No raw materials yet", "Add a supplier first, then add your first material.", "package") }}
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2>Recent stock movements</h2><span class="hint">Latest 10, all materials</span></div>
+    <div class="card-body flush table-wrap">
+      {% if movements %}
+      <table class="table">
+        <thead><tr><th>Date</th><th>Material</th><th>Type</th><th class="num">Change</th><th class="num">Balance</th><th>Reference</th></tr></thead>
+        <tbody>
+          {% for t in movements %}
+          <tr>
+            <td class="nowrap">{{ t.transaction_date | nice_datetime }}</td>
+            <td><a href="/inventory/{{ t.material_id }}">{{ t.material_name }}</a></td>
+            <td>{{ badge(t.transaction_type | capitalize) }}</td>
+            <td class="num {{ 'pos' if t.quantity_change > 0 else 'neg' }}">{{ "+" if t.quantity_change > 0 }}{{ t.quantity_change | qty }} {{ t.unit }}</td>
+            <td class="num">{{ t.balance_after | qty }}</td>
+            <td>{{ t.batch_code or t.reference_note or "–" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      {{ empty_state("No stock movements yet", "Receipts and consumption will be listed here.", "clock") }}
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{% if can("production_supervisor", "owner") %}{% include "_inventory_modals.html" %}{% endif %}
+{% endblock %}
+
+{% block scripts %}<script src="{{ url_for('static', filename='js/crud.js') }}"></script>{% endblock %}

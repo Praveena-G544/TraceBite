@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import empty_state %}
+{% block page_title %}Customers{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div><h1>Customers</h1><p>Companies and people who place orders with you.</p></div>
+  <div class="page-actions">
+    {% if can("factory_admin", "owner") %}
+    <button class="btn" type="button" data-crud-open data-modal="customerModal">{{ icon("plus", 16) }} Add customer</button>
+    {% endif %}
+  </div>
+</div>
+
+<form class="toolbar" data-live-filter action="/customers" role="search">
+  <input type="search" name="q" value="{{ q }}" placeholder="Search name, phone, email, address or ID…" style="min-width:300px" aria-label="Search customers">
+  <a class="btn btn-outline btn-sm" href="/customers">Clear</a>
+</form>
+
+<div class="card" id="data-region">
+  <div class="card-body flush table-wrap">
+    {% if customers %}
+    <table class="table">
+      <thead><tr><th>ID</th><th>Customer</th><th>Contact</th><th>Email</th><th>Address</th><th>Registered</th><th class="num">Orders</th><th class="num">Sales</th><th></th></tr></thead>
+      <tbody>
+        {% for c in customers %}
+        <tr>
+          <td class="nowrap muted">{{ c.id | code("C") }}</td>
+          <td><a href="/customers/{{ c.id }}"><strong>{{ c.customer_name }}</strong></a></td>
+          <td class="nowrap">{{ c.contact_number }}</td>
+          <td>{{ c.email or "–" }}</td>
+          <td>{{ c.address or "–" }}</td>
+          <td class="nowrap">{{ c.registration_date | nice_date }}</td>
+          <td class="num">{{ c.order_count }}</td>
+          <td class="num nowrap">{{ c.sales_total | money }}</td>
+          <td>
+            <div class="row-actions">
+              <a class="btn btn-outline btn-icon btn-sm" href="/customers/{{ c.id }}" title="View order history">{{ icon("eye", 15) }}</a>
+              {% if can("factory_admin", "owner") %}
+              <button class="btn btn-outline btn-icon btn-sm" type="button" title="Edit" data-crud-open data-modal="customerModal" data-record='{{ c | tojson }}'>{{ icon("edit", 15) }}</button>
+              <button class="btn btn-outline btn-icon btn-sm danger" type="button" title="Delete" data-crud-delete data-url="/api/customers/{{ c.id }}"
+                      data-confirm="Delete customer {{ c.customer_name }}? This cannot be undone.">{{ icon("trash", 15) }}</button>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% elif q %}
+      {{ empty_state("No customers match your search", "Try a different name, phone number or email.", "search") }}
+    {% else %}
+      {{ empty_state("No customers yet", "Add your first customer to start taking orders.", "users") }}
+    {% endif %}
+  </div>
+</div>
+
+{% if can("factory_admin", "owner") %}
+<div class="modal-backdrop" id="customerModal" role="dialog" aria-modal="true" aria-labelledby="customerModalTitle">
+  <div class="modal">
+    <div class="modal-head">
+      <h2 class="modal-title" id="customerModalTitle" data-title-create="Add customer" data-title-edit="Edit customer">Add customer</h2>
+      <button class="modal-close" type="button" data-modal-close aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <form data-crud-form data-create-url="/api/customers" data-update-url="/api/customers/{id}">
+        <input type="hidden" name="id">
+        <div class="form-error flash danger" hidden></div>
+        <div class="form-grid">
+          <div class="form-group full"><label for="c-name">Customer name <span class="req">*</span></label>
+            <input id="c-name" name="customer_name" maxlength="120" required></div>
+          <div class="form-group"><label for="c-phone">Contact number <span class="req">*</span></label>
+            <input id="c-phone" name="contact_number" maxlength="20" required placeholder="e.g. 98765 43210"></div>
+          <div class="form-group"><label for="c-email">Email</label>
+            <input id="c-email" name="email" type="email" maxlength="254"></div>
+          <div class="form-group full"><label for="c-address">Address</label>
+            <textarea id="c-address" name="address" maxlength="300" rows="2"></textarea></div>
+          <div class="form-group"><label for="c-date">Registration date</label>
+            <input id="c-date" name="registration_date" type="date" data-default="today"></div>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-outline" type="button" data-modal-close>Cancel</button>
+          <button class="btn" type="submit">Save customer</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}<script src="{{ url_for('static', filename='js/crud.js') }}"></script>{% endblock %}

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block page_title %}System status{% endblock %}
+{% block content %}
+<div class="page-header"><div><h1>System status</h1><p>Flask is connected to SQLite. Everything below is read live from the database.</p></div></div>
+<div class="dash-grid">
+  <div class="card span-6">
+    <div class="card-head"><h2>Table row counts</h2></div>
+    <div class="card-body flush table-wrap"><table class="table">
+      <thead><tr><th>Table</th><th class="num">Rows</th></tr></thead>
+      <tbody>{% for name, total in counts %}<tr><td>{{ name }}</td><td class="num">{{ total }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </div>
+  <div class="card span-6">
+    <div class="card-head"><h2>Settings table</h2></div>
+    <div class="card-body flush table-wrap"><table class="table">
+      <thead><tr><th>Key</th><th>Value</th></tr></thead>
+      <tbody>{% for key, value in settings.items() %}<tr><td>{{ key }}</td><td>{{ value }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    <div class="card-body">
+      <p class="muted" style="font-size:.82rem">Database file: <code>{{ db_path }}</code><br>
+        Foreign keys: <strong>{{ "ON" if foreign_keys == 1 else "OFF" }}</strong><br>
+        Loaded modules: {{ loaded | join(", ") }}</p>
+      <div class="note">Try it: run <code>UPDATE settings SET setting_value='6' WHERE setting_key='tax_rate_percent';</code> in VS Code, then press F5 here.</div>
+    </div>
+  </div>
+</div>
+{% endblock %}

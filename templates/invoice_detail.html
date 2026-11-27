@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import badge, empty_state %}
+{% block page_title %}{{ inv.invoice_number }}{% endblock %}
+
+{% block content %}
+<a class="back-link no-print" href="/invoices">{{ icon("arrow-left", 14) }} All invoices</a>
+<div id="data-region">
+  <div class="page-header">
+    <div><h1>{{ inv.invoice_number }} {{ badge(inv.status) }}</h1>
+      <p>For order {% if can("salesman", "factory_admin", "owner") %}<a href="/orders/{{ inv.order_id }}">{{ inv.order_number }}</a>{% elif can("accountant") %}<a href="/reports/trace/{{ inv.order_id }}">{{ inv.order_number }}</a>{% else %}{{ inv.order_number }}{% endif %} · due {{ inv.due_date | nice_date }}</p></div>
+    <div class="page-actions">
+      {% if can("factory_admin", "owner") %}
+        {% if inv.balance > 0.005 %}
+        <button class="btn" type="button" data-crud-open data-modal="paymentModal" data-defaults='{"invoice_id": {{ inv.id }}, "amount": {{ inv.balance }}}'>{{ icon("credit-card", 16) }} Record payment</button>
+        {% endif %}
+        <button class="btn btn-outline" type="button" data-crud-open data-modal="dueModal" data-record='{{ {"id": inv.id, "due_date": inv.due_date} | tojson }}'>{{ icon("clock", 16) }} Change due date</button>
+        {% if not payments %}
+        <button class="btn btn-outline btn-danger" type="button" data-crud-delete data-url="/api/invoices/{{ inv.id }}" data-redirect="/invoices"
+                data-confirm="Delete invoice {{ inv.invoice_number }}? The order can be invoiced again afterwards.">{{ icon("trash", 16) }} Delete</button>
+        {% endif %}
+      {% endif %}
+      {% if can("accountant", "owner") %}<a class="btn btn-outline" href="/reports/trace/{{ inv.order_id }}">{{ icon("search", 16) }} Trace</a>{% endif %}
+      <button class="btn btn-outline" type="button" onclick="window.print()">{{ icon("file-text", 16) }} Print</button>
+    </div>
+  </div>
+
+  <div class="card invoice-doc">
+    <div class="invoice-top">
+      <div>
+        <h2>{{ settings.get("company_name", app_name) }}</h2>
+        <p class="muted" style="margin:4px 0 0">Invoice</p>
+        <p style="margin-top:18px"><strong>Bill to</strong><br>{{ inv.customer_name }}<br>
+          {% if inv.address %}{{ inv.address }}<br>{% endif %}{{ inv.contact_number }}{% if inv.email %}<br>{{ inv.email }}{% endif %}</p>
+      </div>
+      <div class="invoice-meta">
+        <h2>{{ inv.invoice_number }}</h2>
+        <dl>
+          <dt>Invoice date</dt><dd>{{ inv.invoice_date | nice_date }}</dd>
+          <dt>Due date</dt><dd>{{ inv.due_date | nice_date }}</dd>
+          <dt>Order</dt><dd>{{ inv.order_number }}</dd>
+          <dt>Status</dt><dd>{{ inv.status }}</dd>
+        </dl>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>Description</th><th class="num">Quantity</th><th class="num">Unit price</th><th class="num">Amount</th></tr></thead>
+        <tbody>
+          {% for i in items %}
+          <tr><td>{{ i.description }}</td><td class="num">{{ i.quantity | qty }}</td><td class="num">{{ i.unit_price | money }}</td><td class="num">{{ i.line_total | money }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="invoice-totals">
+      <div><span>Subtotal</span><span>{{ inv.subtotal | money }}</span></div>
+      <div><span>{{ settings.get("tax_name", "Tax") }} ({{ inv.tax_rate | qty }}%)</span><span>{{ inv.tax_amount | money }}</span></div>
+      <div class="grand"><span>Total</span><span>{{ inv.total_amount | money }}</span></div>
+      <div><span>Paid</span><span>{{ inv.paid | money }}</span></div>
+      <div class="due"><span>Balance due</span><span>{{ inv.balance | money }}</span></div>
+    </div>
+    <p class="muted mt-2" style="font-size:.8rem;margin-bottom:0">{{ disclaimer }}</p>
+  </div>
+
+  <div class="card mt-2">
+    <div class="card-head"><h2>Payments received</h2></div>
+    <div class="card-body flush table-wrap">
+      {% if payments %}
+      <table class="table">
+        <thead><tr><th>ID</th><th>Date</th><th>Method</th><th>Reference</th><th>Recorded by</th><th class="num">Amount</th></tr></thead>
+        <tbody>
+          {% for p in payments %}
+          <tr><td class="muted">{{ p.payment_id | code("PAY", 4) }}</td><td class="nowrap">{{ p.payment_date | nice_date }}</td><td>{{ p.payment_method }}</td>
+              <td>{{ p.reference_number or "–" }}</td><td>{{ p.full_name or "–" }}</td><td class="num">{{ p.amount | money }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}{{ empty_state("No payments yet", "Record a payment when the customer pays.", "credit-card") }}{% endif %}
+    </div>
+  </div>
+</div>
+
+{% if can("factory_admin", "owner") %}
+{% include "_payment_modal.html" %}
+<div class="modal-backdrop" id="dueModal" role="dialog" aria-modal="true" aria-labelledby="dueTitle">
+  <div class="modal">
+    <div class="modal-head"><h2 id="dueTitle">Change due date</h2>
+      <button class="modal-close" type="button" data-modal-close aria-label="Close">&times;</button></div>
+    <div class="modal-body">
+      <form data-crud-form data-create-url="/api/invoices/{id}" data-update-url="/api/invoices/{id}">
+        <input type="hidden" name="id">
+        <div class="form-error flash danger" hidden></div>
+        <div class="form-group"><label for="d-due">Due date <span class="req">*</span></label>
+          <input id="d-due" name="due_date" type="date" required></div>
+        <div class="form-actions">
+          <button class="btn btn-outline" type="button" data-modal-close>Cancel</button>
+          <button class="btn" type="submit">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/crud.js') }}"></script>
+<script src="{{ url_for('static', filename='js/payments.js') }}"></script>
+{% endblock %}

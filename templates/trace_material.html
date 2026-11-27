@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import badge, empty_state %}
+{% set m = t.material %}
+{% block page_title %}Trace {{ m.material_name }}{% endblock %}
+
+{% block content %}
+<a class="back-link no-print" href="/reports">{{ icon("arrow-left", 14) }} Reports &amp; audit</a>
+<div class="page-header">
+  <div><h1>Material trace: {{ m.material_name }}</h1><p>Where this material was used and which customers received products made with it · generated {{ generated }}</p></div>
+  <div class="page-actions">
+    {% if can("factory_admin", "production_supervisor", "owner") %}<a class="btn btn-outline" href="/inventory/{{ m.material_id }}">Open in Inventory</a>{% endif %}
+    <button class="btn" type="button" onclick="window.print()">{{ icon("file-text", 16) }} Print</button>
+  </div>
+</div>
+<div class="print-only"><strong>{{ settings.get("company_name", app_name) }} – Material trace – {{ m.material_name }}</strong><br>Generated {{ generated }}</div>
+
+<form class="toolbar" method="get" action="/reports/trace/material/{{ m.material_id }}">
+  <label class="muted" style="font-weight:500">Used from <input type="date" name="from" value="{{ filters.from }}"></label>
+  <label class="muted" style="font-weight:500">to <input type="date" name="to" value="{{ filters.to }}"></label>
+  <button class="btn btn-sm" type="submit">Apply</button>
+  <a class="btn btn-outline btn-sm" href="/reports/trace/material/{{ m.material_id }}">All dates</a>
+</form>
+
+<div class="mini-grid">
+  <div class="card mini"><span class="kpi-label">Used in batches</span><span class="kpi-value">{{ t.uses | length }}</span></div>
+  <div class="card mini"><span class="kpi-label">Total used</span><span class="kpi-value">{{ t.total_used | qty }} {{ m.unit }}</span></div>
+  <div class="card mini"><span class="kpi-label">Customers affected</span><span class="kpi-value">{{ t.customers | length }}</span></div>
+  <div class="card mini"><span class="kpi-label">In stock now</span><span class="kpi-value">{{ m.quantity | qty }} {{ m.unit }}</span></div>
+</div>
+
+<div class="dash-grid">
+  <div class="card span-4">
+    <div class="card-head"><h2>Material and supplier</h2></div>
+    <div class="card-body"><dl class="kv">
+      <dt>Category</dt><dd>{{ m.category }}</dd>
+      <dt>Supplier</dt><dd>{% if m.supplier_id %}{% if can("production_supervisor", "owner") %}<a href="/suppliers/{{ m.supplier_id }}">{{ m.supplier_name }}</a>{% else %}{{ m.supplier_name }}{% endif %}{% else %}–{% endif %}</dd>
+      <dt>Contact</dt><dd>{{ m.contact_number or "–" }}{% if m.email %}<br>{{ m.email }}{% endif %}</dd>
+      <dt>Expiry</dt><dd>{{ m.expiry_date | nice_date }}</dd>
+    </dl></div>
+  </div>
+  <div class="card span-8">
+    <div class="card-head"><h2>Customers who received products made with it</h2><span class="hint">Quantity = packs dispatched (not returned)</span></div>
+    <div class="card-body flush table-wrap">
+      {% if t.customers %}
+      <table class="table"><thead><tr><th>Customer</th><th>Contact</th><th>Orders</th><th class="num">Dispatched</th></tr></thead>
+        <tbody>{% for c in t.customers %}<tr><td>{% if can("factory_admin", "owner") %}<a href="/customers/{{ c.customer_id }}"><strong>{{ c.customer_name }}</strong></a>{% else %}<strong>{{ c.customer_name }}</strong>{% endif %}</td><td>{{ c.contact_number }}</td><td>{{ c.orders | join(", ") }}</td><td class="num">{{ c.dispatched | qty }}</td></tr>{% endfor %}</tbody></table>
+      {% else %}{{ empty_state("No customers affected", "This material has not been used in any batch in this period.", "users") }}{% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="card mb-2">
+  <div class="card-head"><h2>Batches that used this material</h2></div>
+  <div class="card-body flush table-wrap">
+    {% if t.uses %}
+    <table class="table">
+      <thead><tr><th>Batch</th><th>Product</th><th>Order</th><th>Customer</th><th class="num">Material used</th><th>Started</th><th class="num">Produced</th><th class="num">Dispatched</th><th>Status</th><th>Quality</th></tr></thead>
+      <tbody>{% for u in t.uses %}<tr>
+        <td>{% if can("production_supervisor", "owner") %}<a href="/production/{{ u.batch_id }}"><strong>{{ u.batch_code }}</strong></a>{% else %}<strong>{{ u.batch_code }}</strong>{% endif %}</td><td>{{ u.product_name }}</td>
+        <td><a href="/reports/trace/{{ u.order_id }}">{{ u.order_number }}</a></td><td>{{ u.customer_name }}</td>
+        <td class="num">{{ u.quantity_used | qty }} {{ m.unit }}</td><td class="nowrap">{{ u.start_date | nice_date }}</td>
+        <td class="num">{{ u.actual_quantity | qty }}</td><td class="num">{{ u.dispatched | qty }}</td><td>{{ badge(u.status) }}</td><td>{{ badge(u.quality_status) }}</td></tr>{% endfor %}</tbody>
+    </table>
+    {% else %}{{ empty_state("Not used yet", "No batch has consumed this material in the chosen period.", "factory") }}{% endif %}
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head"><h2>Deliveries received</h2><span class="hint">Use the reference to match a supplier’s lot or invoice</span></div>
+  <div class="card-body flush table-wrap">
+    {% if t.receipts %}
+    <table class="table">
+      <thead><tr><th>Date</th><th>Supplier</th><th class="num">Quantity</th><th class="num">Stock after</th><th>Reference</th></tr></thead>
+      <tbody>{% for r in t.receipts %}<tr><td class="nowrap">{{ r.transaction_date | nice_datetime }}</td><td>{{ r.supplier_name or "–" }}</td>
+        <td class="num pos">+{{ r.quantity_change | qty }} {{ m.unit }}</td><td class="num">{{ r.balance_after | qty }}</td><td>{{ r.reference_note or "–" }}</td></tr>{% endfor %}</tbody>
+    </table>
+    {% else %}{{ empty_state("No deliveries recorded", "", "truck") }}{% endif %}
+  </div>
+</div>
+{% endblock %}

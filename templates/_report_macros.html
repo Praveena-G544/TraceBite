@@ -1,0 +1,12 @@
+{# Shows one report value by kind. {% from "_report_macros.html" import show %} #}
+{% from "_macros.html" import badge %}
+{% macro show(kind, v) -%}
+{%- if v is none or v == "" or v == "-" -%}–
+{%- elif kind == "money" -%}{{ v | money }}
+{%- elif kind == "int" -%}{{ "{:,}".format(v | int) }}
+{%- elif kind == "qty" -%}{{ v | qty }}
+{%- elif kind == "pct" -%}{{ "%.1f" | format(v) }}%
+{%- elif kind == "date" -%}{{ v | nice_date }}
+{%- elif kind == "badge" -%}{{ badge(v) }}
+{%- else -%}{{ v }}{%- endif -%}
+{%- endmacro %}

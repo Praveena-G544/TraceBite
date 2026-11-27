@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import badge, empty_state %}
+{% block page_title %}{{ order.order_number }}{% endblock %}
+
+{% block content %}
+<a class="back-link" href="/orders">{{ icon("arrow-left", 14) }} All orders</a>
+<div id="data-region">
+  <div class="page-header">
+    <div>
+      <h1>{{ order.order_number }} {{ badge(order.status) }}</h1>
+      <p><a href="/customers/{{ order.customer_id }}">{{ order.customer_name }}</a> · ordered {{ order.order_date | nice_date }} · deliver by {{ order.required_delivery_date | nice_date }}{% if order.submitted_by %} · by {{ order.submitted_by }}{% endif %}</p>
+    </div>
+    <div class="page-actions">
+      {% if (can("factory_admin", "owner") and order.header_editable) or (can("salesman") and order.status == "Pending" and order.created_by == current_user.user_id) %}
+        <button class="btn btn-outline" type="button" data-order-open data-record='{{ order | tojson }}'>{{ icon("edit", 16) }} Edit</button>
+      {% endif %}
+      {% if can("factory_admin", "owner") %}
+        {% for s in flags.next_statuses %}
+          <button class="btn {{ 'btn-danger' if s == 'Cancelled' else ('btn' if s == 'Confirmed' else 'btn-outline') }}" type="button" data-crud-post
+                  data-url="/api/orders/{{ order.id }}/status" data-body='{"status": "{{ s }}"}'
+                  data-confirm="Change {{ order.order_number }} to {{ s }}?">{{ "Cancel order" if s == "Cancelled" else ("Verify & confirm" if s == "Confirmed" else "Mark as " ~ s) }}</button>
+        {% endfor %}
+      {% endif %}
+      {% if can("production_supervisor", "owner") and order.status in ("Pending", "Confirmed", "In Production", "Completed") %}
+      <button class="btn" type="button" data-crud-open data-modal="batchModal" data-defaults='{"order_id": {{ order.id }}}'>{{ icon("factory", 16) }} New batch</button>
+      {% endif %}
+      {% if can("accountant", "owner") %}<a class="btn btn-outline" href="/reports/trace/{{ order.id }}">{{ icon("search", 16) }} Trace</a>{% endif %}
+      <button class="btn btn-outline" type="button" onclick="window.print()">Print</button>
+    </div>
+  </div>
+  {% if order.notes %}<p class="muted">Notes: {{ order.notes }}</p>{% endif %}
+
+  {% if stock_check %}
+  <div class="card mb-2">
+    <div class="card-head">
+      <h2>Price, quantity &amp; stock verification</h2>
+      <a href="/inventory" class="hint">Check full inventory</a>
+    </div>
+    <div class="card-body">
+      {% if stock_check.requirements %}
+      <div class="table-wrap mb-2">
+        <table class="table">
+          <thead><tr><th>Product</th><th>Material</th><th class="num">Est. needed</th><th class="num">In stock</th><th>Status</th></tr></thead>
+          <tbody>
+            {% for req in stock_check.requirements %}
+            <tr>
+              <td>{{ req.product_name }} <span class="cell-sub">(ref {{ req.ref_batch }})</span></td>
+              <td><a href="/inventory/{{ req.material_id }}">{{ req.material_name }}</a></td>
+              <td class="num">{{ req.needed | qty }} {{ req.unit }}</td>
+              <td class="num">{{ req.stock | qty }} {{ req.unit }}</td>
+              <td><span class="badge status-{{ 'low' if req.short else 'ok' }}">{{ "Insufficient" if req.short else "Available" }}</span></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="muted" style="margin-bottom:8px">No prior batch recipe found for automatic material estimation. Review current low-stock materials below before confirming.</p>
+      {% endif %}
+      {% if stock_check.low_stock %}
+      <div class="pill-row">
+        <strong style="font-size:.85rem">Low-stock materials:</strong>
+        {% for m in stock_check.low_stock %}
+        <a href="/inventory/{{ m.material_id }}" class="badge status-low">{{ m.material_name }}: {{ m.quantity | qty }}/{{ m.min_stock_level | qty }} {{ m.unit }}</a>
+        {% endfor %}
+      </div>
+      {% else %}
+      <span class="badge status-ok">All raw materials are above minimum stock levels</span>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="card mb-2">
+    <div class="card-head"><h2>Products and production progress</h2><span class="hint">Ready = completed and quality-approved batches</span></div>
+    <div class="card-body flush table-wrap">
+      <table class="table">
+        <thead><tr><th>Product</th><th class="num">Ordered</th><th class="num">Unit price</th><th class="num">Line total</th><th class="num">Planned</th><th class="num">Ready</th><th style="min-width:140px">Progress</th></tr></thead>
+        <tbody>
+          {% for i in items %}
+          {% set pct = [100, ((i.ready / i.quantity) * 100)|round|int]|min if i.quantity else 0 %}
+          <tr>
+            <td><strong>{{ i.product_name }}</strong></td>
+            <td class="num">{{ i.quantity | qty }} {{ i.unit }}</td>
+            <td class="num">{{ i.unit_price | money }}</td>
+            <td class="num">{{ i.line_total | money }}</td>
+            <td class="num">{{ i.planned | qty }}</td>
+            <td class="num">{{ i.ready | qty }}</td>
+            <td><div class="progress"><span style="width:{{ pct }}%"></span></div></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot><tr><td colspan="3" class="num"><strong>Order total</strong></td><td class="num"><strong>{{ order.total_amount | money }}</strong></td><td colspan="3"></td></tr></tfoot>
+      </table>
+    </div>
+  </div>
+
+  <div class="dash-grid">
+    <div class="card span-7">
+      <div class="card-head"><h2>Production batches</h2><span class="hint">{{ batches|length }} linked</span></div>
+      <div class="card-body flush table-wrap">
+        {% if batches %}
+        <table class="table">
+          <thead><tr><th>Batch</th><th>Product</th><th class="num">Planned</th><th class="num">Produced</th><th>Status</th><th>Quality</th></tr></thead>
+          <tbody>
+            {% for b in batches %}
+            <tr>
+              <td>{% if can("production_supervisor", "owner") %}<a href="/production/{{ b.batch_id }}"><strong>{{ b.batch_code }}</strong></a>{% else %}<strong>{{ b.batch_code }}</strong>{% endif %}</td>
+              <td>{{ b.product_name }}</td>
+              <td class="num">{{ b.planned_quantity | qty }}</td>
+              <td class="num">{{ b.actual_quantity | qty }}</td>
+              <td>{{ badge(b.status) }}</td>
+              <td>{{ badge(b.quality_status) }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+        {{ empty_state("No batches yet", "Plan a production batch for this order.", "factory") }}
+        {% endif %}
+      </div>
+    </div>
+    <div class="card span-5">
+      <div class="card-head"><h2>Invoice</h2></div>
+      <div class="card-body">
+        {% if invoice %}
+        <dl class="kv">
+          <dt>Invoice</dt><dd>{% if can("factory_admin", "accountant", "owner") %}<a href="/invoices/{{ invoice.invoice_id }}">{{ invoice.invoice_number }}</a>{% else %}<strong>{{ invoice.invoice_number }}</strong>{% endif %} {{ badge(invoice.status) }}</dd>
+          <dt>Total</dt><dd>{{ invoice.total_amount | money }}</dd>
+          <dt>Paid</dt><dd>{{ invoice.paid | money }}</dd>
+          <dt>Outstanding</dt><dd class="{{ 'neg' if invoice.total_amount - invoice.paid > 0.005 }}">{{ (invoice.total_amount - invoice.paid) | money }}</dd>
+          <dt>Due date</dt><dd>{{ invoice.due_date | nice_date }}</dd>
+        </dl>
+        {% else %}<p class="muted" style="margin:0">Not invoiced yet. Invoices are created from the Invoices page.</p>{% endif %}
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2>Dispatches</h2></div>
+    <div class="card-body flush table-wrap">
+      {% if dispatches %}
+      <table class="table">
+        <thead><tr><th>Dispatch</th><th>Batch</th><th class="num">Quantity</th><th>Date</th><th>Transporter</th><th>Tracking</th><th>Status</th></tr></thead>
+        <tbody>
+          {% for d in dispatches %}
+          <tr><td><strong>{{ d.dispatch_number }}</strong></td><td>{{ d.batch_code }}</td><td class="num">{{ d.quantity | qty }}</td>
+              <td class="nowrap">{{ d.dispatch_date | nice_date }}</td><td>{{ d.transporter or "–" }}</td><td>{{ d.tracking_number or "–" }}</td><td>{{ badge(d.status) }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}{{ empty_state("Nothing dispatched yet", "Dispatches appear here once goods leave.", "send") }}{% endif %}
+    </div>
+  </div>
+</div>
+
+{% if can("salesman", "factory_admin", "owner") %}{% include "_order_modal.html" %}{% endif %}
+{% if can("production_supervisor", "owner") %}{% include "_batch_modal.html" %}{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/crud.js') }}"></script>
+<script src="{{ url_for('static', filename='js/orders.js') }}"></script>
+<script src="{{ url_for('static', filename='js/production.js') }}"></script>
+{% endblock %}

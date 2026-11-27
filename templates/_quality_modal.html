@@ -1,0 +1,52 @@
+{# Record / edit an inspection. Needs: batches, users. Handled by crud.js #}
+<datalist id="qcParams">
+  <option value="Moisture content"><option value="Net weight"><option value="Colour and texture">
+  <option value="Pack seal integrity"><option value="Metal detector"><option value="Taste and aroma"><option value="Temperature">
+</datalist>
+<div class="modal-backdrop" id="qualityModal" role="dialog" aria-modal="true" aria-labelledby="qualityModalTitle">
+  <div class="modal wide">
+    <div class="modal-head">
+      <h2 class="modal-title" id="qualityModalTitle" data-title-create="Record inspection" data-title-edit="Edit inspection">Record inspection</h2>
+      <button class="modal-close" type="button" data-modal-close aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <form data-crud-form data-create-url="/api/quality" data-update-url="/api/quality/{id}">
+        <input type="hidden" name="id">
+        <div class="form-error flash danger" hidden></div>
+        <div class="form-grid">
+          <div class="form-group"><label for="q-batch">Batch <span class="req">*</span></label>
+            <select id="q-batch" name="batch_id" required>
+              <option value="">Select batch…</option>
+              {% for b in batches %}<option value="{{ b.batch_id }}">{{ b.batch_code }} – {{ b.product_name }} ({{ b.status }})</option>{% endfor %}
+            </select></div>
+          <div class="form-group"><label for="q-date">Inspection date <span class="req">*</span></label>
+            <input id="q-date" name="inspection_date" type="date" data-default="today" required></div>
+          <div class="form-group"><label for="q-inspector">Inspector <span class="req">*</span></label>
+            <select id="q-inspector" name="inspector_id" required>
+              <option value="">Select inspector…</option>
+              {% for u in users %}<option value="{{ u.user_id }}">{{ u.full_name }} ({{ u.role }})</option>{% endfor %}
+            </select></div>
+          <div class="form-group"><label for="q-param">Quality parameter <span class="req">*</span></label>
+            <input id="q-param" name="quality_parameter" list="qcParams" maxlength="120" required></div>
+          <div class="form-group"><label for="q-expected">Expected value / standard <span class="req">*</span></label>
+            <input id="q-expected" name="expected_value" maxlength="200" required placeholder="e.g. &lt;= 5 %"></div>
+          <div class="form-group"><label for="q-observed">Observed value <span class="req">*</span></label>
+            <input id="q-observed" name="observed_value" maxlength="200" required></div>
+          <div class="form-group"><label for="q-result">Result <span class="req">*</span></label>
+            <select id="q-result" name="result" required><option value="">Select…</option><option>Pass</option><option>Fail</option></select></div>
+          <div class="form-group"><label for="q-required">Required for approval?</label>
+            <select id="q-required" name="is_required"><option value="1">Yes – must pass before approval</option><option value="0">No – informational</option></select></div>
+          <div class="form-group full"><label for="q-remarks">Remarks</label>
+            <input id="q-remarks" name="remarks" maxlength="500"></div>
+          <div class="form-group full"><label for="q-action">Corrective action <span class="form-hint">(required when the result is Fail)</span></label>
+            <input id="q-action" name="corrective_action" maxlength="500"></div>
+        </div>
+        <p class="form-hint mt-1">This is an internal record of inspections, not a legally certified food safety record.</p>
+        <div class="form-actions">
+          <button class="btn btn-outline" type="button" data-modal-close>Cancel</button>
+          <button class="btn" type="submit">Save inspection</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>

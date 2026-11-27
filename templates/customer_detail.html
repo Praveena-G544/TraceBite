@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import badge, empty_state %}
+{% block page_title %}{{ customer.customer_name }}{% endblock %}
+
+{% block content %}
+<a class="back-link" href="/customers">{{ icon("arrow-left", 14) }} All customers</a>
+<div class="page-header">
+  <div><h1>{{ customer.customer_name }}</h1><p>{{ customer.id | code("C") }} · registered {{ customer.registration_date | nice_date }}</p></div>
+  <div class="page-actions"><button class="btn btn-outline" type="button" onclick="window.print()">Print</button></div>
+</div>
+
+<div id="data-region">
+  <div class="mini-grid">
+    <div class="card mini"><span class="kpi-label">Orders</span><span class="kpi-value">{{ totals.orders }}</span></div>
+    <div class="card mini"><span class="kpi-label">Total ordered</span><span class="kpi-value">{{ totals.ordered | money }}</span></div>
+    {% if can("factory_admin", "owner") %}
+    <div class="card mini"><span class="kpi-label">Invoiced</span><span class="kpi-value">{{ totals.invoiced | money }}</span></div>
+    <div class="card mini"><span class="kpi-label">Paid</span><span class="kpi-value">{{ totals.paid | money }}</span></div>
+    <div class="card mini"><span class="kpi-label">Outstanding</span><span class="kpi-value {{ 'neg' if totals.outstanding > 0.005 }}">{{ totals.outstanding | money }}</span></div>
+    {% endif %}
+  </div>
+
+  <div class="dash-grid">
+    <div class="card span-4">
+      <div class="card-head"><h2>Contact details</h2></div>
+      <div class="card-body"><dl class="kv">
+        <dt>Phone</dt><dd>{{ customer.contact_number }}</dd>
+        <dt>Email</dt><dd>{{ customer.email or "–" }}</dd>
+        <dt>Address</dt><dd>{{ customer.address or "–" }}</dd>
+      </dl></div>
+    </div>
+    <div class="card span-8">
+      <div class="card-head"><h2>Order history</h2><span class="hint">Cancelled orders are excluded from the totals</span></div>
+      <div class="card-body flush table-wrap">
+        {% if orders %}
+        <table class="table">
+          <thead><tr><th>Order</th><th>Order date</th><th>Delivery by</th><th class="num">Total</th><th>Status</th>{% if can("factory_admin", "owner") %}<th>Invoice</th>{% endif %}</tr></thead>
+          <tbody>
+            {% for o in orders %}
+            <tr>
+              <td><a href="/orders/{{ o.order_id }}"><strong>{{ o.order_number }}</strong></a></td>
+              <td class="nowrap">{{ o.order_date | nice_date }}</td>
+              <td class="nowrap">{{ o.required_delivery_date | nice_date }}</td>
+              <td class="num">{{ o.total_amount | money }}</td>
+              <td>{{ badge(o.status) }}</td>
+              {% if can("factory_admin", "owner") %}
+              <td>{% if o.invoice_number %}<a href="/invoices/{{ o.invoice_id }}">{{ o.invoice_number }}</a> {{ badge(o.invoice_status) }}{% else %}<span class="muted">Not invoiced</span>{% endif %}</td>
+              {% endif %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+        {{ empty_state("No orders yet", "This customer has not placed any orders.", "clipboard") }}
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

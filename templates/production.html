@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import badge, empty_state %}
+{% block page_title %}Production{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div><h1>Production batches</h1><p>Plan batches, record the raw materials used, track progress and quality.</p></div>
+  <div class="page-actions">
+    {% if can("production_supervisor", "owner") %}
+    <button class="btn" type="button" data-crud-open data-modal="batchModal">{{ icon("plus", 16) }} New batch</button>
+    {% endif %}
+  </div>
+</div>
+
+<form class="toolbar" data-live-filter action="/production" role="search">
+  <input type="search" name="q" value="{{ filters.q }}" placeholder="Search batch, product, order or customer…" style="min-width:270px" aria-label="Search batches">
+  <select name="status" aria-label="Status">
+    <option value="">All statuses</option>
+    {% for s in BATCH_STATUSES %}<option {{ "selected" if filters.status == s }}>{{ s }}</option>{% endfor %}
+  </select>
+  <select name="order" aria-label="Order">
+    <option value="">All orders</option>
+    {% for o in filter_orders %}<option value="{{ o.order_id }}" {{ "selected" if filters.order == o.order_id|string }}>{{ o.order_number }}</option>{% endfor %}
+  </select>
+  <a class="btn btn-outline btn-sm" href="/production">Clear</a>
+</form>
+
+<div id="data-region">
+  <div class="mini-grid">
+    <div class="card mini"><span class="kpi-label">Batches</span><span class="kpi-value">{{ summary.total }}</span></div>
+    <div class="card mini"><span class="kpi-label">In progress</span><span class="kpi-value">{{ summary.active }}</span></div>
+    <div class="card mini"><span class="kpi-label">Planned</span><span class="kpi-value">{{ summary.planned }}</span></div>
+    <div class="card mini"><span class="kpi-label">Completed</span><span class="kpi-value">{{ summary.done }}</span></div>
+    <div class="card mini"><span class="kpi-label">On hold / rejected</span><span class="kpi-value {{ 'neg' if summary.problem }}">{{ summary.problem }}</span></div>
+  </div>
+
+  <div class="card">
+    <div class="card-body flush table-wrap">
+      {% if batches %}
+      <table class="table">
+        <thead><tr><th>Batch</th><th>Order</th><th>Product</th><th class="num">Planned</th><th class="num">Output</th><th class="num">Wastage</th><th>Started</th><th>Completed</th><th>Status</th><th>Quality</th><th></th></tr></thead>
+        <tbody>
+          {% for b in batches %}
+          <tr>
+            <td><a href="/production/{{ b.id }}"><strong>{{ b.batch_code }}</strong></a><div class="cell-sub">{{ b.material_count }} material{{ "" if b.material_count == 1 else "s" }}</div></td>
+            <td>{% if can("salesman", "factory_admin", "owner") %}<a href="/orders/{{ b.order_id }}">{{ b.order_number }}</a>{% else %}<strong>{{ b.order_number }}</strong>{% endif %}<div class="cell-sub">{{ b.customer_name }}</div></td>
+            <td>{{ b.product_name }}</td>
+            <td class="num">{{ b.planned_quantity | qty }}</td>
+            <td class="num">{{ b.actual_quantity | qty }}</td>
+            <td class="num {{ 'neg' if b.wastage_quantity > 0 }}">{{ b.wastage_quantity | qty }}</td>
+            <td class="nowrap">{{ b.start_date | nice_date }}</td>
+            <td class="nowrap">{{ b.completion_date | nice_date }}</td>
+            <td>{{ badge(b.status) }}</td>
+            <td>{{ badge(b.quality_status) }}
+              {% if b.qc.total %}<div class="cell-sub {{ 'qc-bad' if b.qc.failed else '' }}">{{ b.qc.passed }}/{{ b.qc.total }} checks passed</div>{% else %}<div class="cell-sub">No checks yet</div>{% endif %}</td>
+            <td>
+              <div class="row-actions">
+                <a class="btn btn-outline btn-icon btn-sm" href="/production/{{ b.id }}" title="Open batch">{{ icon("eye", 15) }}</a>
+                {% if can("production_supervisor", "owner") and b.status != "Rejected" %}
+                <button class="btn btn-outline btn-icon btn-sm" type="button" title="Edit details" data-crud-open data-modal="batchEditModal" data-record='{{ b | tojson }}'>{{ icon("edit", 15) }}</button>
+                {% endif %}
+                {% if can("owner") and b.status == "Planned" %}
+                <button class="btn btn-outline btn-icon btn-sm danger" type="button" title="Delete planned batch" data-crud-delete data-url="/api/production/{{ b.id }}"
+                        data-confirm="Delete planned batch {{ b.batch_code }}?">{{ icon("trash", 15) }}</button>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% elif filters.q or filters.status or filters.order %}
+        {{ empty_state("No batches match these filters", "Change or clear the filters above.", "search") }}
+      {% else %}
+        {{ empty_state("No production batches yet", "Create a batch for a customer order.", "factory") }}
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{% if can("production_supervisor", "owner") %}{% include "_batch_modal.html" %}{% include "_batch_edit_modal.html" %}{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/crud.js') }}"></script>
+<script src="{{ url_for('static', filename='js/production.js') }}"></script>
+{% endblock %}

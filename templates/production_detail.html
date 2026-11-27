@@ -1,0 +1,207 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import badge, empty_state %}
+{% block page_title %}{{ batch.batch_code }}{% endblock %}
+
+{% block content %}
+<a class="back-link" href="/production">{{ icon("arrow-left", 14) }} All batches</a>
+<div id="data-region">
+  <div class="page-header">
+    <div>
+      <h1>{{ batch.batch_code }} {{ badge(batch.status) }} {{ badge(batch.quality_status) }}</h1>
+      <p>{{ batch.product_name }} · {% if can("salesman", "factory_admin", "owner") %}<a href="/orders/{{ batch.order_id }}">{{ batch.order_number }}</a>{% else %}{{ batch.order_number }}{% endif %} · {{ batch.customer_name }}</p>
+    </div>
+    <div class="page-actions">
+      {% if can("production_supervisor", "owner") %}
+        {% for t in transitions %}
+          {% if t == "Completed" %}
+          <button class="btn" type="button" data-crud-open data-modal="completeModal"
+                  data-defaults='{"id": {{ batch.id }}, "status": "Completed", "actual_quantity": {{ batch.actual_quantity or batch.planned_quantity }}, "wastage_quantity": {{ batch.wastage_quantity or 0 }}}'>{{ icon("check-circle", 16) }} Complete production</button>
+          {% elif t == "In Progress" %}
+          <button class="btn" type="button" data-crud-post data-url="/api/production/{{ batch.id }}/status" data-body='{"status": "In Progress"}'
+                  data-confirm="{{ 'Resume' if batch.status == 'On Hold' else 'Start' }} production of {{ batch.batch_code }}?">{{ "Resume production" if batch.status == "On Hold" else "Start production" }}</button>
+          {% elif t == "On Hold" %}
+          <button class="btn btn-outline" type="button" data-crud-post data-url="/api/production/{{ batch.id }}/status" data-body='{"status": "On Hold"}'
+                  data-confirm="Put {{ batch.batch_code }} on hold?">Put on hold</button>
+          {% elif t == "Rejected" %}
+          <button class="btn btn-danger" type="button" data-crud-post data-url="/api/production/{{ batch.id }}/status" data-body='{"status": "Rejected"}'
+                  data-confirm="Reject {{ batch.batch_code }}? A rejected batch is final and cannot be dispatched.">Reject batch</button>
+          {% endif %}
+        {% endfor %}
+        {% if batch.status != "Rejected" %}
+        <button class="btn btn-outline" type="button" data-crud-open data-modal="batchEditModal" data-record='{{ b | tojson }}'>{{ icon("edit", 16) }} Edit</button>
+        {% endif %}
+      {% endif %}
+      {% if can("accountant", "owner") %}<a class="btn btn-outline" href="/reports/trace/{{ batch.order_id }}#batch-{{ batch.id }}">{{ icon("search", 16) }} Trace</a>{% endif %}
+      <button class="btn btn-outline" type="button" onclick="window.print()">Print</button>
+    </div>
+  </div>
+
+  <div class="mini-grid">
+    <div class="card mini"><span class="kpi-label">Planned</span><span class="kpi-value">{{ batch.planned_quantity | qty }}</span></div>
+    <div class="card mini"><span class="kpi-label">Actual output</span><span class="kpi-value">{{ batch.actual_quantity | qty }}</span></div>
+    <div class="card mini"><span class="kpi-label">Wastage</span><span class="kpi-value {{ 'neg' if batch.wastage_quantity > 0 }}">{{ batch.wastage_quantity | qty }}</span></div>
+    <div class="card mini"><span class="kpi-label">Dispatched</span><span class="kpi-value">{{ dispatched | qty }}</span></div>
+    <div class="card mini"><span class="kpi-label">Raw material cost</span><span class="kpi-value">{{ material_cost | money }}</span></div>
+  </div>
+
+  <div class="dash-grid">
+    <div class="card span-5">
+      <div class="card-head"><h2>Details</h2></div>
+      <div class="card-body"><dl class="kv">
+        <dt>Order</dt><dd>{% if can("salesman", "factory_admin", "owner") %}<a href="/orders/{{ batch.order_id }}">{{ batch.order_number }}</a>{% else %}{{ batch.order_number }}{% endif %} ({{ batch.order_status }})</dd>
+        <dt>Customer</dt><dd>{{ batch.customer_name }}</dd>
+        <dt>Product</dt><dd>{{ batch.product_name }}</dd>
+        <dt>Started</dt><dd>{{ batch.start_date | nice_date }}</dd>
+        <dt>Completed</dt><dd>{{ batch.completion_date | nice_date }}</dd>
+        <dt>Notes</dt><dd>{{ batch.notes or "–" }}</dd>
+      </dl></div>
+    </div>
+
+    <div class="card span-7">
+      <div class="card-head"><h2>Quality approval</h2>
+        <div class="action-bar">
+          {% if can("production_supervisor", "owner") %}
+          <button class="btn btn-outline btn-sm" type="button" data-crud-open data-modal="qualityModal"
+                  data-defaults='{"batch_id": {{ batch.id }}, "inspector_id": {{ current_user.user_id }}, "is_required": "1"}'>{{ icon("plus", 14) }} Record inspection</button>
+          {% if batch.quality_status == "Approved" %}
+          <button class="btn btn-outline btn-sm" type="button" data-crud-post data-url="/api/production/{{ batch.id }}/unapprove" data-confirm="Withdraw the quality approval of {{ batch.batch_code }}?">Withdraw approval</button>
+          {% elif batch.status in ("In Progress", "Completed") %}
+          <button class="btn btn-sm" type="button" data-crud-post data-url="/api/production/{{ batch.id }}/approve" {{ "disabled" if not qc.ready }}
+                  data-confirm="Approve the quality of {{ batch.batch_code }}?">Approve quality</button>
+          {% endif %}
+          {% endif %}
+        </div>
+      </div>
+      <div class="card-body">
+        <p class="{{ 'qc-ok' if qc.ready else 'qc-bad' }}" style="margin-bottom:8px">{{ qc.message }}</p>
+        {% if qc.params %}
+        <div class="pill-row">
+          {% for p in qc.params %}<span class="badge status-{{ p.result | lower }}">{{ p.parameter }}: {{ p.result }}</span>{% endfor %}
+        </div>
+        <p class="form-hint mt-1">Approval needs the latest result of every required parameter to be Pass.</p>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <div class="card mb-2">
+    <div class="card-head"><h2>Raw materials used</h2>
+      {% if can("production_supervisor", "owner") and batch.status != "Rejected" %}
+      <button class="btn btn-sm" type="button" data-materials-open data-record='{{ {"id": batch.id, "rows": used_rows} | tojson }}'>{{ icon("package", 14) }} Record / edit materials</button>
+      {% endif %}
+    </div>
+    <div class="card-body flush table-wrap">
+      {% if materials %}
+      <table class="table">
+        <thead><tr><th>Material</th><th class="num">Used in this batch</th><th class="num">Unit cost</th><th class="num">Cost</th><th class="num">Stock left</th></tr></thead>
+        <tbody>
+          {% for m in materials %}
+          <tr>
+            <td><a href="/inventory/{{ m.material_id }}"><strong>{{ m.material_name }}</strong></a></td>
+            <td class="num">{{ m.quantity_used | qty }} {{ m.unit }}</td>
+            <td class="num">{{ m.unit_cost | money }}</td>
+            <td class="num">{{ (m.quantity_used * m.unit_cost) | money }}</td>
+            <td class="num">{{ m.stock | qty }} {{ m.unit }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}{{ empty_state("No materials recorded", "Record what was used. Inventory is updated automatically.", "package") }}{% endif %}
+    </div>
+  </div>
+
+  <div class="card mb-2">
+    <div class="card-head"><h2>Inspections</h2><a href="/quality?batch={{ batch.id }}" class="hint">Open in Quality Control</a></div>
+    <div class="card-body flush table-wrap">
+      {% if checks %}
+      <table class="table">
+        <thead><tr><th>Date</th><th>Parameter</th><th>Expected</th><th>Observed</th><th>Result</th><th>Inspector</th><th>Corrective action</th></tr></thead>
+        <tbody>
+          {% for c in checks %}
+          <tr><td class="nowrap">{{ c.inspection_date | nice_date }}</td><td>{{ c.quality_parameter }}{% if not c.is_required %} <span class="cell-sub">(optional)</span>{% endif %}</td>
+              <td>{{ c.expected_value }}</td><td>{{ c.observed_value }}</td><td>{{ badge(c.result) }}</td>
+              <td>{{ c.full_name or "–" }}</td><td>{{ c.corrective_action or "–" }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}{{ empty_state("No inspections yet", "Record an inspection to start quality control.", "check-circle") }}{% endif %}
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2>Dispatches</h2></div>
+    <div class="card-body flush table-wrap">
+      {% if dispatches %}
+      <table class="table">
+        <thead><tr><th>Dispatch</th><th class="num">Quantity</th><th>Date</th><th>Transporter</th><th>Tracking</th><th>Status</th></tr></thead>
+        <tbody>
+          {% for d in dispatches %}
+          <tr><td><strong>{{ d.dispatch_number }}</strong></td><td class="num">{{ d.quantity | qty }}</td><td class="nowrap">{{ d.dispatch_date | nice_date }}</td>
+              <td>{{ d.transporter or "–" }}</td><td>{{ d.tracking_number or "–" }}</td><td>{{ badge(d.status) }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}{{ empty_state("Nothing dispatched yet", "Only completed batches can be dispatched.", "send") }}{% endif %}
+    </div>
+  </div>
+</div>
+
+{% if can("production_supervisor", "owner") %}
+{% include "_batch_edit_modal.html" %}
+
+<div class="modal-backdrop" id="completeModal" role="dialog" aria-modal="true" aria-labelledby="completeTitle">
+  <div class="modal">
+    <div class="modal-head"><h2 id="completeTitle">Complete production</h2>
+      <button class="modal-close" type="button" data-modal-close aria-label="Close">&times;</button></div>
+    <div class="modal-body">
+      <form data-crud-form data-create-url="/api/production/{id}/status">
+        <input type="hidden" name="id"><input type="hidden" name="status" value="Completed">
+        <div class="form-error flash danger" hidden></div>
+        <div class="form-grid">
+          <div class="form-group"><label for="c-actual">Actual output <span class="req">*</span></label>
+            <input id="c-actual" name="actual_quantity" type="number" step="any" min="0" required></div>
+          <div class="form-group"><label for="c-wastage">Wastage quantity</label>
+            <input id="c-wastage" name="wastage_quantity" type="number" step="any" min="0" value="0"></div>
+          <div class="form-group"><label for="c-date">Completion date</label>
+            <input id="c-date" name="completion_date" type="date" data-default="today"></div>
+        </div>
+        <p class="form-hint mt-1">Raw materials must be recorded first.</p>
+        <div class="form-actions">
+          <button class="btn btn-outline" type="button" data-modal-close>Cancel</button>
+          <button class="btn" type="submit">Mark as completed</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<script type="application/json" id="stock-options-data">{{ stock_options | tojson }}</script>
+<div class="modal-backdrop" id="materialsModal" role="dialog" aria-modal="true" aria-labelledby="materialsTitle">
+  <div class="modal wide">
+    <div class="modal-head"><h2 id="materialsTitle">Raw materials used – {{ batch.batch_code }}</h2>
+      <button class="modal-close" type="button" data-modal-close aria-label="Close">&times;</button></div>
+    <div class="modal-body">
+      <form>
+        <div class="form-error flash danger" hidden></div>
+        <div class="item-head materials"><span>Material</span><span>Quantity used</span><span></span></div>
+        <div id="material-rows"></div>
+        <button class="btn btn-outline btn-sm" type="button" data-add-material>{{ icon("plus", 14) }} Add material</button>
+        <p class="form-hint mt-1">Enter the TOTAL used for this batch. Saving again only moves the difference in or out of stock, so nothing is deducted twice.</p>
+        <div class="form-actions">
+          <button class="btn btn-outline" type="button" data-modal-close>Cancel</button>
+          <button class="btn" type="submit">Save materials</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{% if can("production_supervisor", "owner") %}{% include "_quality_modal.html" %}{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/crud.js') }}"></script>
+<script src="{{ url_for('static', filename='js/production.js') }}"></script>
+{% endblock %}

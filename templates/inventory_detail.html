@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import badge, empty_state %}
+{% block page_title %}{{ m.material_name }}{% endblock %}
+
+{% block content %}
+<a class="back-link" href="/inventory">{{ icon("arrow-left", 14) }} All materials</a>
+<div id="data-region">
+  <div class="page-header">
+    <div><h1>{{ m.material_name }}</h1><p>{{ m.id | code("M") }} · {{ m.category }}</p></div>
+    <div class="page-actions">
+      {% if can("production_supervisor", "owner") %}
+      <button class="btn" type="button" data-crud-open data-modal="receiveModal" data-record='{{ m | tojson }}'>{{ icon("plus", 16) }} Receive</button>
+      <button class="btn btn-outline" type="button" data-crud-open data-modal="consumeModal" data-record='{{ m | tojson }}'>{{ icon("minus", 16) }} Issue</button>
+      <button class="btn btn-outline" type="button" data-crud-open data-modal="adjustModal" data-record='{{ m | tojson }}'>Set stock</button>
+      <button class="btn btn-outline" type="button" data-crud-open data-modal="materialModal" data-record='{{ m | tojson }}'>{{ icon("edit", 16) }} Edit</button>
+      {% endif %}
+      {% if can("accountant", "owner") %}
+      <a class="btn btn-outline" href="/reports/trace/material/{{ m.id }}">{{ icon("search", 16) }} Where used</a>
+      {% endif %}
+      <button class="btn btn-outline" type="button" onclick="window.print()">Print</button>
+    </div>
+  </div>
+
+  <div class="mini-grid">
+    <div class="card mini"><span class="kpi-label">In stock</span>
+      <span class="kpi-value">{{ m.quantity | qty }} {{ m.unit }}</span>
+      <span class="badge status-{{ m.stock_state }}">{{ {"low": "Low", "watch": "Watch", "ok": "OK"}[m.stock_state] }}</span></div>
+    <div class="card mini"><span class="kpi-label">Minimum level</span><span class="kpi-value">{{ m.min_stock_level | qty }} {{ m.unit }}</span></div>
+    <div class="card mini"><span class="kpi-label">Stock value</span><span class="kpi-value">{{ (m.quantity * m.unit_cost) | money }}</span></div>
+    <div class="card mini"><span class="kpi-label">Total received</span><span class="kpi-value pos">+{{ totals.added | qty }}</span></div>
+    <div class="card mini"><span class="kpi-label">Total used / removed</span><span class="kpi-value neg">−{{ totals.removed | qty }}</span></div>
+  </div>
+
+  <div class="dash-grid">
+    <div class="card span-4">
+      <div class="card-head"><h2>Details</h2></div>
+      <div class="card-body"><dl class="kv">
+        <dt>Supplier</dt><dd>{% if m.supplier_id %}{% if can("production_supervisor", "owner") %}<a href="/suppliers/{{ m.supplier_id }}">{{ m.supplier_name }}</a>{% else %}{{ m.supplier_name }}{% endif %}{% else %}–{% endif %}</dd>
+        <dt>Unit cost</dt><dd>{{ m.unit_cost | money }} per {{ m.unit }}</dd>
+        <dt>Expiry date</dt><dd>{% if m.expiry_date %}{{ m.expiry_date | nice_date }}
+          {% if m.expiry_state %}<span class="badge status-{{ m.expiry_state }}">{{ "Expired" if m.expiry_state == "expired" else "Expiring soon" }}</span>{% endif %}{% else %}–{% endif %}</dd>
+      </dl></div>
+    </div>
+    <div class="card span-8">
+      <div class="card-head"><h2>Stock history</h2><span class="hint">Every movement, newest first</span></div>
+      <div class="card-body flush table-wrap">
+        {% if history %}
+        <table class="table">
+          <thead><tr><th>Date</th><th>Type</th><th class="num">Change</th><th class="num">Balance</th><th>Source</th><th>By</th></tr></thead>
+          <tbody>
+            {% for t in history %}
+            <tr>
+              <td class="nowrap">{{ t.transaction_date | nice_datetime }}</td>
+              <td>{{ badge(t.transaction_type | capitalize) }}</td>
+              <td class="num {{ 'pos' if t.quantity_change > 0 else 'neg' }}">{{ "+" if t.quantity_change > 0 }}{{ t.quantity_change | qty }}</td>
+              <td class="num">{{ t.balance_after | qty }}</td>
+              <td>{% if t.batch_code %}{{ t.batch_code }}{% elif t.supplier_name %}{{ t.supplier_name }}{% endif %}
+                  {% if t.reference_note %}<div class="cell-sub">{{ t.reference_note }}</div>{% endif %}
+                  {% if not t.batch_code and not t.supplier_name and not t.reference_note %}–{% endif %}</td>
+              <td>{{ t.full_name or "system" }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+        {{ empty_state("No stock movements yet", "Receive stock to start the history.", "clock") }}
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+{% if can("production_supervisor", "owner") %}{% include "_inventory_modals.html" %}{% endif %}
+{% endblock %}
+
+{% block scripts %}<script src="{{ url_for('static', filename='js/crud.js') }}"></script>{% endblock %}

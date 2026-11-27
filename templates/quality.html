@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import badge, empty_state %}
+{% block page_title %}Quality Control{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div><h1>Quality control</h1><p>Inspection history, failures and corrective actions. Approve batches from their batch page.</p></div>
+  <div class="page-actions">
+    {% if can("production_supervisor", "owner") %}
+    <button class="btn" type="button" data-crud-open data-modal="qualityModal"
+            data-defaults='{"inspector_id": {{ current_user.user_id }}, "is_required": "1"}'>{{ icon("plus", 16) }} Record inspection</button>
+    {% endif %}
+  </div>
+</div>
+
+<form class="toolbar" data-live-filter action="/quality" role="search">
+  <input type="search" name="q" value="{{ filters.q }}" placeholder="Search parameter, remarks, batch…" style="min-width:250px" aria-label="Search inspections">
+  <select name="batch" aria-label="Batch">
+    <option value="">All batches</option>
+    {% for b in all_batches %}<option value="{{ b.batch_id }}" {{ "selected" if filters.batch == b.batch_id|string }}>{{ b.batch_code }}</option>{% endfor %}
+  </select>
+  <select name="result" aria-label="Result">
+    <option value="">Pass and fail</option>
+    <option {{ "selected" if filters.result == "Pass" }}>Pass</option>
+    <option {{ "selected" if filters.result == "Fail" }}>Fail</option>
+  </select>
+  <label class="muted" style="font-weight:500">From <input type="date" name="from" value="{{ filters.from }}"></label>
+  <label class="muted" style="font-weight:500">To <input type="date" name="to" value="{{ filters.to }}"></label>
+  <a class="btn btn-outline btn-sm" href="/quality">Clear</a>
+</form>
+
+<div id="data-region">
+  <div class="mini-grid">
+    <div class="card mini"><span class="kpi-label">Inspections</span><span class="kpi-value">{{ summary.total }}</span></div>
+    <div class="card mini"><span class="kpi-label">Passed</span><span class="kpi-value pos">{{ summary.passed }}</span></div>
+    <div class="card mini"><span class="kpi-label">Failed</span><span class="kpi-value {{ 'neg' if summary.failed }}">{{ summary.failed }}</span></div>
+    <div class="card mini"><span class="kpi-label">Failures still open</span><span class="kpi-value {{ 'neg' if unresolved }}">{{ unresolved }}</span></div>
+    <div class="card mini"><span class="kpi-label">Batches awaiting approval</span><span class="kpi-value">{{ awaiting }}</span></div>
+  </div>
+
+  <div class="card">
+    <div class="card-body flush table-wrap">
+      {% if checks %}
+      <table class="table">
+        <thead><tr><th>ID</th><th>Batch</th><th>Date</th><th>Inspector</th><th>Parameter</th><th>Expected</th><th>Observed</th><th>Result</th><th>Remarks / corrective action</th><th></th></tr></thead>
+        <tbody>
+          {% for c in checks %}
+          <tr>
+            <td class="nowrap muted">{{ c.id | code("QC", 4) }}</td>
+            <td><a href="/production/{{ c.batch_id }}"><strong>{{ c.batch_code }}</strong></a></td>
+            <td class="nowrap">{{ c.inspection_date | nice_date }}</td>
+            <td>{{ c.inspector or "–" }}</td>
+            <td>{{ c.quality_parameter }}{% if not c.is_required %}<div class="cell-sub">optional</div>{% endif %}</td>
+            <td>{{ c.expected_value }}</td>
+            <td>{{ c.observed_value }}</td>
+            <td>{{ badge(c.result) }}{% if c.unresolved %}<div class="cell-sub qc-bad">open</div>{% elif c.result == "Fail" %}<div class="cell-sub">re-tested</div>{% endif %}</td>
+            <td>{% if c.remarks %}{{ c.remarks }}{% endif %}{% if c.corrective_action %}<div class="cell-sub">Action: {{ c.corrective_action }}</div>{% endif %}{% if not c.remarks and not c.corrective_action %}–{% endif %}</td>
+            <td>
+              {% if can("production_supervisor", "owner") %}
+              <div class="row-actions">
+                <button class="btn btn-outline btn-icon btn-sm" type="button" title="Edit" data-crud-open data-modal="qualityModal" data-record='{{ c | tojson }}'>{{ icon("edit", 15) }}</button>
+                {% if can("owner") %}
+                <button class="btn btn-outline btn-icon btn-sm danger" type="button" title="Delete" data-crud-delete data-url="/api/quality/{{ c.id }}"
+                        data-confirm="Delete this inspection record?">{{ icon("trash", 15) }}</button>
+                {% endif %}
+              </div>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% elif filters.q or filters.batch or filters.result or filters.from or filters.to %}
+        {{ empty_state("No inspections match these filters", "Change or clear the filters above.", "search") }}
+      {% else %}
+        {{ empty_state("No inspections yet", "Record the first inspection for a batch that has started production.", "check-circle") }}
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{% if can("production_supervisor", "owner") %}{% include "_quality_modal.html" %}{% endif %}
+{% endblock %}
+
+{% block scripts %}<script src="{{ url_for('static', filename='js/crud.js') }}"></script>{% endblock %}

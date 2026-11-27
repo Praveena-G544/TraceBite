@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import badge, empty_state %}
+{% block page_title %}{{ supplier.supplier_name }}{% endblock %}
+
+{% block content %}
+<a class="back-link" href="/suppliers">{{ icon("arrow-left", 14) }} All suppliers</a>
+<div class="page-header">
+  <div><h1>{{ supplier.supplier_name }}</h1><p>{{ supplier.id | code("S") }}</p></div>
+  <div class="page-actions"><button class="btn btn-outline" type="button" onclick="window.print()">Print</button></div>
+</div>
+
+<div class="dash-grid">
+  <div class="card span-4">
+    <div class="card-head"><h2>Contact details</h2></div>
+    <div class="card-body"><dl class="kv">
+      <dt>Phone</dt><dd>{{ supplier.contact_number }}</dd>
+      <dt>Email</dt><dd>{{ supplier.email or "–" }}</dd>
+      <dt>Address</dt><dd>{{ supplier.address or "–" }}</dd>
+      <dt>Supplies</dt><dd>{{ supplier.supplied_material_details or "–" }}</dd>
+    </dl></div>
+  </div>
+  <div class="card span-8">
+    <div class="card-head"><h2>Materials supplied</h2><span class="hint">{{ materials|length }} linked</span></div>
+    <div class="card-body flush table-wrap">
+      {% if materials %}
+      <table class="table">
+        <thead><tr><th>Material</th><th>Category</th><th class="num">In stock</th><th class="num">Unit cost</th><th>Stock</th></tr></thead>
+        <tbody>
+          {% for m in materials %}
+          <tr>
+            <td><a href="/inventory/{{ m.material_id }}"><strong>{{ m.material_name }}</strong></a></td>
+            <td>{{ m.category }}</td>
+            <td class="num">{{ m.quantity | qty }} {{ m.unit }}</td>
+            <td class="num">{{ m.unit_cost | money }}</td>
+            <td>{% if m.quantity < m.min_stock_level %}{{ badge("Low") }}{% else %}{{ badge("OK") }}{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      {{ empty_state("No materials linked", "Link materials to this supplier from the Inventory page.", "package") }}
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head"><h2>Recent deliveries</h2><span class="hint">Latest 15 receipts</span></div>
+  <div class="card-body flush table-wrap">
+    {% if deliveries %}
+    <table class="table">
+      <thead><tr><th>Date</th><th>Material</th><th class="num">Quantity</th><th>Reference</th></tr></thead>
+      <tbody>
+        {% for d in deliveries %}
+        <tr>
+          <td class="nowrap">{{ d.transaction_date | nice_datetime }}</td>
+          <td><a href="/inventory/{{ d.material_id }}">{{ d.material_name }}</a></td>
+          <td class="num pos">+{{ d.quantity_change | qty }} {{ d.unit }}</td>
+          <td>{{ d.reference_note or "–" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    {{ empty_state("No deliveries recorded", "Receipts recorded in Inventory appear here.", "truck") }}
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

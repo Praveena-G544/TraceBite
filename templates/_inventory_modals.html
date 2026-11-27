@@ -1,0 +1,138 @@
+{# Pop-up forms shared by the Inventory list and the material detail page.
+   Needs: suppliers, categories, units.  Handled by static/js/crud.js #}
+<datalist id="categoryList">{% for c in categories %}<option value="{{ c }}">{% endfor %}</datalist>
+<datalist id="unitList">{% for u in units %}<option value="{{ u }}">{% endfor %}</datalist>
+
+<!-- Add / edit material -->
+<div class="modal-backdrop" id="materialModal" role="dialog" aria-modal="true" aria-labelledby="materialModalTitle">
+  <div class="modal">
+    <div class="modal-head">
+      <h2 class="modal-title" id="materialModalTitle" data-title-create="Add raw material" data-title-edit="Edit material details">Add raw material</h2>
+      <button class="modal-close" type="button" data-modal-close aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <form data-crud-form data-create-url="/api/inventory" data-update-url="/api/inventory/{id}">
+        <input type="hidden" name="id">
+        <div class="form-error flash danger" hidden></div>
+        <div class="form-grid">
+          <div class="form-group full"><label for="m-name">Material name <span class="req">*</span></label>
+            <input id="m-name" name="material_name" maxlength="120" required></div>
+          <div class="form-group"><label for="m-cat">Category <span class="req">*</span></label>
+            <input id="m-cat" name="category" list="categoryList" maxlength="60" required></div>
+          <div class="form-group"><label for="m-unit">Unit <span class="req">*</span></label>
+            <input id="m-unit" name="unit" list="unitList" maxlength="20" required placeholder="kg, litre, pcs…"></div>
+          <div class="form-group"><label for="m-sup">Supplier <span class="req">*</span></label>
+            <select id="m-sup" name="supplier_id" required>
+              <option value="">Select supplier…</option>
+              {% for s in suppliers %}<option value="{{ s.supplier_id }}">{{ s.supplier_name }}</option>{% endfor %}
+            </select></div>
+          <div class="form-group"><label for="m-cost">Unit cost <span class="req">*</span></label>
+            <input id="m-cost" name="unit_cost" type="number" step="any" min="0" required></div>
+          <div class="form-group"><label for="m-min">Minimum stock level <span class="req">*</span></label>
+            <input id="m-min" name="min_stock_level" type="number" step="any" min="0" required>
+            <span class="form-hint">You get a low-stock alert below this level.</span></div>
+          <div class="form-group"><label for="m-exp">Expiry date</label>
+            <input id="m-exp" name="expiry_date" type="date"><span class="form-hint">Leave empty if it does not expire.</span></div>
+          <div class="form-group" data-create-only><label for="m-open">Opening quantity</label>
+            <input id="m-open" name="opening_quantity" type="number" step="any" min="0" placeholder="0">
+            <span class="form-hint">Recorded as the first stock receipt.</span></div>
+        </div>
+        <p class="form-hint mt-1" data-edit-only hidden>The stock level is changed with Receive, Use or Set stock, so every change stays in the history.</p>
+        <div class="form-actions">
+          <button class="btn btn-outline" type="button" data-modal-close>Cancel</button>
+          <button class="btn" type="submit">Save material</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Receive incoming material -->
+<div class="modal-backdrop" id="receiveModal" role="dialog" aria-modal="true" aria-labelledby="receiveTitle">
+  <div class="modal">
+    <div class="modal-head"><h2 id="receiveTitle">Receive stock</h2>
+      <button class="modal-close" type="button" data-modal-close aria-label="Close">&times;</button></div>
+    <div class="modal-body">
+      <p class="muted"><strong data-fill="material_name"></strong> · currently <strong data-fill="stock_text"></strong></p>
+      <form data-crud-form data-create-url="/api/inventory/{id}/receive">
+        <input type="hidden" name="id">
+        <div class="form-error flash danger" hidden></div>
+        <div class="form-grid">
+          <div class="form-group"><label for="r-qty">Quantity received <span class="req">*</span></label>
+            <input id="r-qty" name="quantity" type="number" step="any" min="0" required></div>
+          <div class="form-group"><label for="r-date">Received date</label>
+            <input id="r-date" name="transaction_date" type="date" data-default="today"></div>
+          <div class="form-group"><label for="r-sup">Supplier</label>
+            <select id="r-sup" name="supplier_id">
+              <option value="">Same as the material’s supplier</option>
+              {% for s in suppliers %}<option value="{{ s.supplier_id }}">{{ s.supplier_name }}</option>{% endfor %}
+            </select></div>
+          <div class="form-group"><label for="r-note">Reference / note</label>
+            <input id="r-note" name="note" maxlength="200" placeholder="Invoice or lot number"></div>
+          <div class="form-group"><label for="r-exp">New expiry date</label>
+            <input id="r-exp" name="expiry_date" type="date"></div>
+          <div class="form-group"><label for="r-cost">New unit cost</label>
+            <input id="r-cost" name="unit_cost" type="number" step="any" min="0"></div>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-outline" type="button" data-modal-close>Cancel</button>
+          <button class="btn" type="submit">Record receipt</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Record consumption -->
+<div class="modal-backdrop" id="consumeModal" role="dialog" aria-modal="true" aria-labelledby="consumeTitle">
+  <div class="modal">
+    <div class="modal-head"><h2 id="consumeTitle">Record material use</h2>
+      <button class="modal-close" type="button" data-modal-close aria-label="Close">&times;</button></div>
+    <div class="modal-body">
+      <p class="muted"><strong data-fill="material_name"></strong> · currently <strong data-fill="stock_text"></strong>.
+        Use batches in Production for material used in a recipe; use this for other usage such as samples or wastage.</p>
+      <form data-crud-form data-create-url="/api/inventory/{id}/consume">
+        <input type="hidden" name="id">
+        <div class="form-error flash danger" hidden></div>
+        <div class="form-grid">
+          <div class="form-group"><label for="u-qty">Quantity used <span class="req">*</span></label>
+            <input id="u-qty" name="quantity" type="number" step="any" min="0" required></div>
+          <div class="form-group"><label for="u-date">Date</label>
+            <input id="u-date" name="transaction_date" type="date" data-default="today"></div>
+          <div class="form-group full"><label for="u-note">Reason <span class="req">*</span></label>
+            <input id="u-note" name="note" maxlength="200" required placeholder="e.g. Wastage, quality sample"></div>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-outline" type="button" data-modal-close>Cancel</button>
+          <button class="btn" type="submit">Record use</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Set (correct) stock level -->
+<div class="modal-backdrop" id="adjustModal" role="dialog" aria-modal="true" aria-labelledby="adjustTitle">
+  <div class="modal">
+    <div class="modal-head"><h2 id="adjustTitle">Set stock level</h2>
+      <button class="modal-close" type="button" data-modal-close aria-label="Close">&times;</button></div>
+    <div class="modal-body">
+      <p class="muted"><strong data-fill="material_name"></strong> · system stock is <strong data-fill="stock_text"></strong>.
+        Enter the quantity you actually counted. The difference is saved as a stock adjustment.</p>
+      <form data-crud-form data-create-url="/api/inventory/{id}/adjust">
+        <input type="hidden" name="id">
+        <div class="form-error flash danger" hidden></div>
+        <div class="form-grid">
+          <div class="form-group"><label for="a-qty">Counted stock level <span class="req">*</span></label>
+            <input id="a-qty" name="new_quantity" type="number" step="any" min="0" required></div>
+          <div class="form-group full"><label for="a-note">Reason <span class="req">*</span></label>
+            <input id="a-note" name="note" maxlength="200" required placeholder="e.g. Monthly stock count"></div>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-outline" type="button" data-modal-close>Cancel</button>
+          <button class="btn" type="submit">Save adjustment</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>

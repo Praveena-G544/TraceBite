@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import badge %}
+{% block page_title %}Settings{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div><h1>Settings</h1><p>Business details, tax, users and the database.</p></div>
+</div>
+
+<div id="data-region">
+  <div class="dash-grid">
+    <div class="card span-6">
+      <div class="card-head"><h2>Business and billing</h2></div>
+      <div class="card-body">
+        {% if can("owner") %}
+        <form data-crud-form data-create-url="/api/settings" data-update-url="/api/settings">
+          <input type="hidden" name="id" value="1">
+          <div class="form-error flash danger" hidden></div>
+          <div class="form-grid">
+            <div class="form-group full"><label for="s-company">Company name <span class="req">*</span></label>
+              <input id="s-company" name="company_name" value="{{ settings.get('company_name', '') }}" maxlength="120" required></div>
+            <div class="form-group"><label for="s-cur">Currency symbol <span class="req">*</span></label>
+              <input id="s-cur" name="currency_symbol" value="{{ settings.get('currency_symbol', '') }}" maxlength="8" required></div>
+            <div class="form-group"><label for="s-taxname">Tax name <span class="req">*</span></label>
+              <input id="s-taxname" name="tax_name" value="{{ settings.get('tax_name', '') }}" maxlength="20" required></div>
+            <div class="form-group"><label for="s-rate">Default tax rate (%) <span class="req">*</span></label>
+              <input id="s-rate" name="tax_rate_percent" type="number" step="any" min="0" max="100" value="{{ settings.get('tax_rate_percent', '0') }}" required>
+              <span class="form-hint">Used for new invoices. Existing invoices keep their own rate.</span></div>
+            <div class="form-group"><label for="s-due">Invoice due after (days) <span class="req">*</span></label>
+              <input id="s-due" name="invoice_due_days" type="number" step="1" min="0" max="365" value="{{ settings.get('invoice_due_days', '30') }}" required></div>
+          </div>
+          <div class="form-actions"><button class="btn" type="submit">Save settings</button></div>
+        </form>
+        {% else %}
+        <dl class="kv">
+          <dt>Company</dt><dd>{{ settings.get("company_name") }}</dd><dt>Currency</dt><dd>{{ settings.get("currency_symbol") }}</dd>
+          <dt>Tax</dt><dd>{{ settings.get("tax_name") }} {{ settings.get("tax_rate_percent") }}%</dd><dt>Invoice due</dt><dd>{{ settings.get("invoice_due_days") }} days</dd>
+        </dl>
+        <p class="form-hint">Only the owner can change these.</p>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="card span-6">
+      <div class="card-head"><h2>Database</h2></div>
+      <div class="card-body">
+        {% if can("owner") %}
+        <dl class="kv">
+          <dt>File</dt><dd><code style="word-break:break-all">{{ db_path }}</code></dd>
+          <dt>Size</dt><dd>{{ "%.1f"|format(db_size / 1024) }} KB</dd>
+          <dt>Recent backups</dt><dd>{% if backups %}{% for b in backups %}<div>{{ b }}</div>{% endfor %}{% else %}None yet{% endif %}</dd>
+        </dl>
+        <div class="mt-2"><button class="btn" type="button" data-crud-post data-url="/api/settings/backup">{{ icon("package", 16) }} Back up now</button></div>
+        <p class="form-hint mt-1">Backups are saved next to the database in <code>database/backups/</code>. You can open the database in VS Code with a SQLite extension; refresh the page after you change data there.</p>
+        {% else %}<p class="muted" style="margin:0">Database details are visible to the owner only.</p>{% endif %}
+      </div>
+    </div>
+  </div>
+
+  {% if can("owner") %}
+  <div class="card">
+    <div class="card-head"><h2>Users</h2>
+      <button class="btn btn-sm" type="button" data-crud-open data-modal="userModal" data-defaults='{"role": "salesman", "is_active": "1"}'>{{ icon("plus", 14) }} Add user</button></div>
+    <div class="card-body flush table-wrap">
+      <table class="table">
+        <thead><tr><th>Email ID</th><th>Name</th><th>Role</th><th>Status</th><th>Created</th><th></th></tr></thead>
+        <tbody>
+          {% for u in users %}
+          <tr>
+            <td><strong>{{ u.username }}</strong>{% if u.user_id == current_user.user_id %} <span class="cell-sub">(you)</span>{% endif %}</td>
+            <td>{{ u.full_name }}</td>
+            <td>{{ u.role | role_label }}</td>
+            <td>{{ badge("Active" if u.is_active else "Disabled") if False else ("Active" if u.is_active else "Disabled") }}</td>
+            <td class="nowrap">{{ u.created_at | nice_date }}</td>
+            <td><div class="row-actions"><button class="btn btn-outline btn-icon btn-sm" type="button" title="Edit" data-crud-open data-modal="userModal"
+                data-record='{{ {"id": u.id, "username": u.username, "full_name": u.full_name, "role": u.role, "is_active": u.is_active | string} | tojson }}'>{{ icon("edit", 15) }}</button></div></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+{% if can("owner") %}
+<div class="modal-backdrop" id="userModal" role="dialog" aria-modal="true" aria-labelledby="userModalTitle">
+  <div class="modal">
+    <div class="modal-head">
+      <h2 class="modal-title" id="userModalTitle" data-title-create="Add user" data-title-edit="Edit user">Add user</h2>
+      <button class="modal-close" type="button" data-modal-close aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <form data-crud-form data-create-url="/api/users" data-update-url="/api/users/{id}" autocomplete="off">
+        <input type="hidden" name="id">
+        <div class="form-error flash danger" hidden></div>
+        <div class="form-grid">
+          <div class="form-group" data-create-only><label for="u-username">Email ID <span class="req">*</span></label>
+            <input id="u-username" name="username" type="email" maxlength="254" placeholder="name@tracebite.com"></div>
+          <div class="form-group" data-edit-only hidden><span class="label">Email ID</span><strong data-fill="username"></strong></div>
+          <div class="form-group"><label for="u-name">Full name <span class="req">*</span></label>
+            <input id="u-name" name="full_name" maxlength="120" required></div>
+          <div class="form-group"><label for="u-role">Role <span class="req">*</span></label>
+            <select id="u-role" name="role" required>{% for r in roles %}<option value="{{ r }}">{{ r | role_label }}</option>{% endfor %}</select></div>
+          <div class="form-group"><label for="u-active">Account</label>
+            <select id="u-active" name="is_active"><option value="1">Active</option><option value="0">Disabled</option></select></div>
+          <div class="form-group full"><label for="u-pass">Password <span class="form-hint" data-edit-only hidden>(leave empty to keep the current one)</span></label>
+            <input id="u-pass" name="password" type="password" minlength="8" maxlength="100" autocomplete="new-password">
+            <span class="form-hint">At least 8 characters. Stored only as a hash.</span></div>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-outline" type="button" data-modal-close>Cancel</button>
+          <button class="btn" type="submit">Save user</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}<script src="{{ url_for('static', filename='js/crud.js') }}"></script>{% endblock %}

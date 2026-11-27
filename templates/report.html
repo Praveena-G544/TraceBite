@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import empty_state %}
+{% from "_report_macros.html" import show %}
+{% block page_title %}{{ title }}{% endblock %}
+{% block head %}<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>{% endblock %}
+
+{% block content %}
+<a class="back-link no-print" href="/reports">{{ icon("arrow-left", 14) }} All reports</a>
+<div class="page-header">
+  <div><h1>{{ title }}</h1><p>{{ description }}</p></div>
+  <div class="page-actions">
+    <a class="btn btn-outline" href="/reports/{{ slug }}?format=csv{% if filters.from %}&from={{ filters.from }}{% endif %}{% if filters.to %}&to={{ filters.to }}{% endif %}">Export CSV</a>
+    <button class="btn" type="button" onclick="window.print()">{{ icon("file-text", 16) }} Print</button>
+  </div>
+</div>
+<div class="print-only"><strong>{{ settings.get("company_name", app_name) }} – {{ title }}</strong><br>
+  Generated {{ generated }}{% if filters.from or filters.to %} · period {{ filters.from or "start" }} to {{ filters.to or "today" }}{% endif %}</div>
+
+{% if has_dates %}
+<form class="toolbar" method="get" action="/reports/{{ slug }}">
+  <label class="muted" style="font-weight:500">From <input type="date" name="from" value="{{ filters.from }}"></label>
+  <label class="muted" style="font-weight:500">To <input type="date" name="to" value="{{ filters.to }}"></label>
+  <button class="btn btn-sm" type="submit">Apply</button>
+  <a class="btn btn-outline btn-sm" href="/reports/{{ slug }}">All dates</a>
+</form>
+{% endif %}
+
+<div class="mini-grid">
+  {% for s in data.summary %}
+  <div class="card mini"><span class="kpi-label">{{ s.label }}</span><span class="kpi-value">{{ show(s.kind, s.value) }}{% if s.kind == "days" and s.value is not none %} d{% endif %}</span></div>
+  {% endfor %}
+</div>
+
+{% if data.chart and data.chart.labels %}
+<div class="card mb-2 no-print-chart">
+  <div class="card-body"><div class="chart-box"><canvas id="reportChart"></canvas></div></div>
+</div>
+<script type="application/json" data-chart="reportChart">{{ data.chart | tojson }}</script>
+{% endif %}
+
+<div class="card">
+  <div class="card-body flush table-wrap">
+    {% if data.rows %}
+    <table class="table">
+      <thead><tr>{% for c in data.columns %}<th class="{{ 'num' if c.kind in ('money', 'int', 'qty', 'pct', 'days') }}">{{ c.label }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        {% for row in data.rows %}
+        <tr>
+          {% for c in data.columns %}
+          <td class="{{ 'num nowrap' if c.kind in ('money', 'int', 'qty', 'pct', 'days') else ('nowrap' if c.kind == 'date') }}">
+            {%- if c.link and row.get(c.link) %}<a href="{{ row[c.link] }}">{{ show(c.kind, row.get(c.key)) }}</a>{% else %}{{ show(c.kind, row.get(c.key)) }}{% endif -%}
+          </td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    {{ empty_state("Nothing to report", "No records match this report and period." if has_dates else "Nothing needs attention right now.", "bar-chart") }}
+    {% endif %}
+  </div>
+</div>
+{% if data.note %}<p class="muted mt-1" style="font-size:.82rem">{{ data.note }}</p>{% endif %}
+{% endblock %}
+
+{% block scripts %}<script src="{{ url_for('static', filename='js/reports.js') }}"></script>{% endblock %}

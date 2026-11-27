@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import empty_state %}
+{% block page_title %}Audit log{% endblock %}
+
+{% block content %}
+<a class="back-link no-print" href="/reports">{{ icon("arrow-left", 14) }} Reports &amp; audit</a>
+<div class="page-header">
+  <div><h1>Audit log</h1><p>Every important create, update, delete and status change, with who did it and when.</p></div>
+  <div class="page-actions">
+    <a class="btn btn-outline" href="/reports/audit?{{ base_query ~ '&' if base_query }}format=csv">Export CSV</a>
+    <button class="btn" type="button" onclick="window.print()">{{ icon("file-text", 16) }} Print</button>
+  </div>
+</div>
+
+<form class="toolbar" method="get" action="/reports/audit" role="search">
+  <input type="search" name="q" value="{{ filters.q }}" placeholder="Search the details…" style="min-width:220px" aria-label="Search">
+  <select name="actor" aria-label="User"><option value="">All users</option>{% for a in actors %}<option {{ "selected" if filters.actor == a }}>{{ a }}</option>{% endfor %}</select>
+  <select name="action" aria-label="Action"><option value="">All actions</option>{% for a in actions %}<option {{ "selected" if filters.action == a }}>{{ a }}</option>{% endfor %}</select>
+  <select name="table" aria-label="Record type"><option value="">All records</option>{% for t in tables %}<option {{ "selected" if filters.table == t }}>{{ t }}</option>{% endfor %}</select>
+  <label class="muted" style="font-weight:500">From <input type="date" name="from" value="{{ filters.from }}"></label>
+  <label class="muted" style="font-weight:500">To <input type="date" name="to" value="{{ filters.to }}"></label>
+  <button class="btn btn-sm" type="submit">Apply</button>
+  <a class="btn btn-outline btn-sm" href="/reports/audit">Clear</a>
+</form>
+
+<div class="mini-grid">
+  <div class="card mini"><span class="kpi-label">Matching entries</span><span class="kpi-value">{{ "{:,}".format(total) }}</span></div>
+  {% for a in by_actor %}<div class="card mini"><span class="kpi-label">{{ a.actor }}</span><span class="kpi-value">{{ a.n }}</span></div>{% endfor %}
+</div>
+
+<div class="card">
+  <div class="card-body flush table-wrap">
+    {% if rows %}
+    <table class="table">
+      <thead><tr><th>Time</th><th>User</th><th>Action</th><th>Record</th><th>Details</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td class="nowrap">{{ r.log_time | nice_datetime }}</td>
+          <td>{{ r.actor }}</td>
+          <td><span class="badge status-{{ {"CREATE": "ok", "UPDATE": "watch", "DELETE": "low", "STATUS_CHANGE": "in-progress", "LOGIN": "info"}.get(r.action, "info") }}">{{ r.action | replace("_", " ") | capitalize }}</span></td>
+          <td class="nowrap">{% if r.link %}<a href="{{ r.link }}">{{ r.table_name }} #{{ r.record_id }}</a>{% else %}{{ r.table_name }}{% if r.record_id %} #{{ r.record_id }}{% endif %}{% endif %}</td>
+          <td>{{ r.details or "–" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if pages > 1 %}
+    <div class="pager no-print">
+      {% if page > 1 %}<a class="btn btn-outline btn-sm" href="?{{ base_query ~ '&' if base_query }}page={{ page - 1 }}">← Newer</a>{% endif %}
+      <span class="muted">Page {{ page }} of {{ pages }}</span>
+      {% if page < pages %}<a class="btn btn-outline btn-sm" href="?{{ base_query ~ '&' if base_query }}page={{ page + 1 }}">Older →</a>{% endif %}
+    </div>
+    {% endif %}
+    {% else %}{{ empty_state("No audit entries match", "Change or clear the filters above.", "search") }}{% endif %}
+  </div>
+</div>
+{% endblock %}
