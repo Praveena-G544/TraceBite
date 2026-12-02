@@ -15,6 +15,10 @@ and keeps every step connected in one PostgreSQL database, so you can trace any 
 
 ---
 
+* **Live Demo:** [TraceBite – Visit Website](https://tracebite.onrender.com)
+
+TraceBite is deployed on Render and can be accessed through the live demo link above.
+
 ## 1. What you need
 
 | Item | Notes |
