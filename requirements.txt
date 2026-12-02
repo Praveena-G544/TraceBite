@@ -1,8 +1,4 @@
 Flask>=3.0,<4
-<<<<<<< HEAD
 psycopg[binary]>=3.2,<4
 python-dotenv>=1.0,<2
-
-=======
 gunicorn
->>>>>>> 67fa378449f42154b2cffceb7d40ed8003b42035
