@@ -27,6 +27,7 @@ import sys
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlparse
 
 import dotenv
 from flask import g
@@ -67,8 +68,11 @@ def _configure_libpq():
     os.environ.setdefault("PSYCOPG_IMPL", "python")
 
 
-_configure_libpq()
-import psycopg  # noqa: E402
+try:
+    import psycopg  # noqa: E402
+except ImportError:
+    _configure_libpq()
+    import psycopg  # noqa: E402
 
 # Overrideable by tests (tests/_common.py sets PGDATABASE to PGTESTDATABASE)
 PGHOST = os.environ.get("PGHOST", "localhost")
@@ -108,11 +112,32 @@ DEMO_PASSWORDS = {
 PASSWORD_PLACEHOLDER = "__SET_BY_APP__"
 
 
+def get_database_url():
+    """Return normalized DATABASE_URL, or an empty string if unset."""
+    url = os.environ.get("DATABASE_URL", "").strip()
+    if url[:11].lower() == "postgres://":
+        url = "postgresql://" + url[11:]
+    return url
+
+
 def get_db_name():
+    db_url = get_database_url()
+    if db_url:
+        name = urlparse(db_url).path.lstrip("/")
+        if name:
+            return name
     return PGDATABASE
 
 
 def get_db_display():
+    db_url = get_database_url()
+    if db_url:
+        parsed = urlparse(db_url)
+        user = parsed.username or "postgres"
+        host = parsed.hostname or "localhost"
+        port = parsed.port or 5432
+        name = parsed.path.lstrip("/") or get_db_name()
+        return f"postgresql://{user}@{host}:{port}/{name}"
     return f"postgresql://{PGUSER}@{PGHOST}:{PGPORT}/{get_db_name()}"
 
 
@@ -308,11 +333,19 @@ class PGConnection:
 def get_connection(dbname=None):
     """Open a NEW connection to PostgreSQL with autocommit=True.
 
+    If DATABASE_URL is configured (e.g. on Render), connects using that URL
+    (supporting both postgres:// and postgresql://). Otherwise connects to the
+    local PostgreSQL server via get_pg_kwargs().
+
     Single statements outside transaction() save immediately (matching SQLite's
     isolation_level=None). Multi-statement atomic blocks use transaction().
     """
-    kwargs = get_pg_kwargs(dbname)
-    raw = psycopg.connect(**kwargs, autocommit=True)
+    db_url = get_database_url()
+    if db_url and (dbname is None or dbname == get_db_name()):
+        raw = psycopg.connect(db_url, autocommit=True)
+    else:
+        kwargs = get_pg_kwargs(dbname)
+        raw = psycopg.connect(**kwargs, autocommit=True)
     return PGConnection(raw)
 
 
@@ -417,10 +450,12 @@ def init_db():
     * Database has no tables yet -> run schema.sql, run seed.sql, hash passwords.
     * Database already populated -> run schema.sql (IF NOT EXISTS) and safe migrations.
     """
+    db_url = get_database_url()
     dbname = get_db_name()
-    _ensure_database_exists(dbname)
+    if not db_url:
+        _ensure_database_exists(dbname)
 
-    conn = get_connection(dbname)
+    conn = get_connection(None if db_url else dbname)
     try:
         has_users = conn.execute(
             """SELECT EXISTS (
@@ -459,18 +494,21 @@ def backup_db():
     pg_bin = _find_pg_bin()
     pg_dump = str(pg_bin / "pg_dump.exe") if pg_bin and (pg_bin / "pg_dump.exe").exists() else "pg_dump"
     env = os.environ.copy()
-    env["PGPASSWORD"] = os.environ.get("PGPASSWORD", "")
-
-    cmd = [
-        pg_dump,
-        "-h", PGHOST,
-        "-p", str(PGPORT),
-        "-U", PGUSER,
-        "-d", get_db_name(),
-        "--clean",
-        "--if-exists",
-        "-f", str(target),
-    ]
+    db_url = get_database_url()
+    if db_url:
+        cmd = [pg_dump, "--dbname", db_url, "--clean", "--if-exists", "-f", str(target)]
+    else:
+        env["PGPASSWORD"] = os.environ.get("PGPASSWORD", "")
+        cmd = [
+            pg_dump,
+            "-h", PGHOST,
+            "-p", str(PGPORT),
+            "-U", PGUSER,
+            "-d", get_db_name(),
+            "--clean",
+            "--if-exists",
+            "-f", str(target),
+        ]
     res = subprocess.run(cmd, env=env, capture_output=True, text=True)
     if res.returncode != 0:
         raise RuntimeError(f"pg_dump failed: {res.stderr.strip()}")
@@ -479,9 +517,11 @@ def backup_db():
 
 def reset_db():
     """Backup, clear public schema, and rebuild the database with fresh demo data."""
+    db_url = get_database_url()
     dbname = get_db_name()
-    _ensure_database_exists(dbname)
-    conn = get_connection(dbname)
+    if not db_url:
+        _ensure_database_exists(dbname)
+    conn = get_connection(None if db_url else dbname)
     try:
         has_tables = conn.execute(
             "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public')"
