@@ -33,8 +33,8 @@ def _plural(count, word):
 def _stock_summary(db):
     return db.execute(
         """SELECT COUNT(*) AS total,
-                  COALESCE(SUM(quantity * unit_cost), 0)       AS value,
-                  COALESCE(SUM(quantity < min_stock_level), 0) AS low
+                  COALESCE(SUM(quantity * unit_cost), 0) AS value,
+                  COALESCE(SUM(CASE WHEN quantity < min_stock_level THEN 1 ELSE 0 END), 0) AS low
            FROM raw_materials""").fetchone()
 
 
@@ -42,7 +42,7 @@ def _due_summary(db):
     return db.execute(
         """SELECT COUNT(*) AS invoices,
                   COALESCE(SUM(i.total_amount - COALESCE(p.paid, 0)), 0) AS outstanding,
-                  COALESCE(SUM(i.status = 'Overdue'), 0)                 AS overdue
+                  COALESCE(SUM(CASE WHEN i.status = 'Overdue' THEN 1 ELSE 0 END), 0) AS overdue
            FROM invoices i
            LEFT JOIN (SELECT invoice_id, SUM(amount) AS paid FROM payments GROUP BY invoice_id) p
                   ON p.invoice_id = i.invoice_id
@@ -53,7 +53,7 @@ def _open_invoices(db, limit=6):
     return db.execute(
         """SELECT i.invoice_id, i.invoice_number, i.due_date, i.status, i.total_amount,
                   c.customer_name,
-                  ROUND(i.total_amount - COALESCE(p.paid, 0), 2) AS balance
+                  ROUND((i.total_amount - COALESCE(p.paid, 0))::numeric, 2)::double precision AS balance
            FROM invoices i
            JOIN customer_orders o ON o.order_id = i.order_id
            JOIN customers c ON c.customer_id = o.customer_id
@@ -61,11 +61,11 @@ def _open_invoices(db, limit=6):
                   ON p.invoice_id = i.invoice_id
            WHERE i.total_amount - COALESCE(p.paid, 0) > 0.005
            ORDER BY (i.status = 'Overdue') DESC, i.due_date ASC, i.invoice_id ASC
-           LIMIT ?""", (limit,)).fetchall()
+           LIMIT %s""", (limit,)).fetchall()
 
 
 def _recent_orders(db, limit=6, created_by=None, pending_first=False):
-    where = "WHERE o.created_by = ?" if created_by is not None else ""
+    where = "WHERE o.created_by = %s" if created_by is not None else ""
     params = [created_by] if created_by is not None else []
     order_by = "(o.status = 'Pending') DESC, o.order_date DESC, o.order_id DESC" if pending_first else "o.order_date DESC, o.order_id DESC"
     return db.execute(
@@ -73,7 +73,7 @@ def _recent_orders(db, limit=6, created_by=None, pending_first=False):
                    o.total_amount, o.status, c.customer_name
             FROM customer_orders o JOIN customers c ON c.customer_id = o.customer_id
             {where}
-            ORDER BY {order_by} LIMIT ?""", params + [limit]).fetchall()
+            ORDER BY {order_by} LIMIT %s""", params + [limit]).fetchall()
 
 
 def _low_stock(db):
@@ -89,7 +89,7 @@ def _inventory_overview(db, limit=8):
     rows = db.execute(
         """SELECT material_id, material_name, quantity, unit, min_stock_level,
                   CASE WHEN min_stock_level > 0 THEN quantity * 1.0 / min_stock_level ELSE 99 END AS ratio
-           FROM raw_materials ORDER BY ratio ASC, material_name LIMIT ?""", (limit,)).fetchall()
+           FROM raw_materials ORDER BY ratio ASC, material_name LIMIT %s""", (limit,)).fetchall()
     result = []
     for r in rows:
         state = "low" if r["ratio"] < 1 else "watch" if r["ratio"] < 1.5 else "ok"
@@ -102,7 +102,7 @@ def _inventory_overview(db, limit=8):
 def _recent_activities(db, limit=8):
     return db.execute(
         """SELECT log_time, actor, action, table_name, details
-           FROM audit_logs ORDER BY log_time DESC, log_id DESC LIMIT ?""", (limit,)).fetchall()
+           FROM audit_logs ORDER BY log_time DESC, log_id DESC LIMIT %s""", (limit,)).fetchall()
 
 
 # ---------------------------------------------------------------------
@@ -112,10 +112,10 @@ def _salesman_dashboard(db, user):
     uid = user["user_id"]
     stats = db.execute(
         """SELECT COUNT(*) AS total,
-                  COALESCE(SUM(status IN ('Pending','Confirmed')), 0) AS pending,
-                  COALESCE(SUM(status = 'Delivered'), 0) AS delivered,
+                  COALESCE(SUM(CASE WHEN status IN ('Pending','Confirmed') THEN 1 ELSE 0 END), 0) AS pending,
+                  COALESCE(SUM(CASE WHEN status = 'Delivered' THEN 1 ELSE 0 END), 0) AS delivered,
                   COALESCE(SUM(CASE WHEN status <> 'Cancelled' THEN total_amount ELSE 0 END), 0) AS sales
-           FROM customer_orders WHERE created_by = ?""", (uid,)).fetchone()
+           FROM customer_orders WHERE created_by = %s""", (uid,)).fetchone()
     kpis = [
         dict(key="my_orders", label="My orders", value=stats["total"], icon="clipboard",
              tone="green", href="/orders", sub="Orders submitted by you"),
@@ -128,13 +128,13 @@ def _salesman_dashboard(db, user):
     ]
     customer_sales = db.execute(
         """SELECT c.customer_id, c.customer_name, COUNT(o.order_id) AS orders,
-                  COALESCE(SUM(o.status = 'Delivered'), 0) AS delivered,
+                  COALESCE(SUM(CASE WHEN o.status = 'Delivered' THEN 1 ELSE 0 END), 0) AS delivered,
                   COALESCE(SUM(CASE WHEN o.status <> 'Cancelled' THEN o.total_amount ELSE 0 END), 0) AS total_sales
            FROM customer_orders o
            JOIN customers c ON c.customer_id = o.customer_id
-           WHERE o.created_by = ?
+           WHERE o.created_by = %s
            GROUP BY c.customer_id, c.customer_name
-           ORDER BY total_sales DESC, c.customer_name COLLATE NOCASE""", (uid,)).fetchall()
+           ORDER BY total_sales DESC, LOWER(c.customer_name), c.customer_name""", (uid,)).fetchall()
     return {
         "role_view": "salesman",
         "title": "Salesman dashboard",
@@ -148,12 +148,12 @@ def _salesman_dashboard(db, user):
 def _factory_admin_dashboard(db):
     orders = db.execute(
         """SELECT COUNT(*) AS total,
-                  COALESCE(SUM(status = 'Pending'), 0) AS pending,
-                  COALESCE(SUM(status IN ('Confirmed','In Production','Completed')), 0) AS active
+                  COALESCE(SUM(CASE WHEN status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending,
+                  COALESCE(SUM(CASE WHEN status IN ('Confirmed','In Production','Completed') THEN 1 ELSE 0 END), 0) AS active
            FROM customer_orders""").fetchone()
     dispatch = db.execute(
-        """SELECT COALESCE(SUM(status = 'Ready'), 0) AS ready,
-                  COALESCE(SUM(status IN ('Dispatched','In Transit')), 0) AS in_transit
+        """SELECT COALESCE(SUM(CASE WHEN status = 'Ready' THEN 1 ELSE 0 END), 0) AS ready,
+                  COALESCE(SUM(CASE WHEN status IN ('Dispatched','In Transit') THEN 1 ELSE 0 END), 0) AS in_transit
            FROM dispatches""").fetchone()
     stock = _stock_summary(db)
     due = _due_summary(db)
@@ -183,21 +183,21 @@ def _factory_admin_dashboard(db):
 
 def _production_supervisor_dashboard(db):
     batches = db.execute(
-        """SELECT COALESCE(SUM(status = 'In Progress'), 0) AS active,
-                  COALESCE(SUM(status = 'Planned'), 0) AS planned,
-                  COALESCE(SUM(status = 'Completed'), 0) AS completed,
+        """SELECT COALESCE(SUM(CASE WHEN status = 'In Progress' THEN 1 ELSE 0 END), 0) AS active,
+                  COALESCE(SUM(CASE WHEN status = 'Planned' THEN 1 ELSE 0 END), 0) AS planned,
+                  COALESCE(SUM(CASE WHEN status = 'Completed' THEN 1 ELSE 0 END), 0) AS completed,
                   COALESCE(SUM(actual_quantity), 0) AS output_qty,
                   COALESCE(SUM(wastage_quantity), 0) AS wastage_qty
            FROM production_batches""").fetchone()
     stock = _stock_summary(db)
     quality = db.execute(
         """SELECT COUNT(*) AS failed,
-                  COALESCE(SUM(NOT EXISTS (
+                  COALESCE(SUM(CASE WHEN NOT EXISTS (
                       SELECT 1 FROM quality_checks q2
                       WHERE q2.batch_id = q.batch_id
                         AND LOWER(q2.quality_parameter) = LOWER(q.quality_parameter)
                         AND q2.result = 'Pass'
-                        AND q2.inspection_id > q.inspection_id)), 0) AS unresolved
+                        AND q2.inspection_id > q.inspection_id) THEN 1 ELSE 0 END), 0) AS unresolved
            FROM quality_checks q WHERE q.result = 'Fail'""").fetchone()
     kpis = [
         dict(key="active_batches", label="Active production runs", value=batches["active"], icon="factory",
@@ -232,7 +232,7 @@ def _accountant_dashboard(db):
         """SELECT COUNT(*) AS invoices,
                   COALESCE(SUM(total_amount), 0) AS total_billed,
                   COALESCE(SUM(tax_amount), 0) AS total_gst,
-                  COALESCE(SUM(CASE WHEN substr(invoice_date, 1, 7) = ? THEN total_amount ELSE 0 END), 0) AS month_billed
+                  COALESCE(SUM(CASE WHEN substr(invoice_date, 1, 7) = %s THEN total_amount ELSE 0 END), 0) AS month_billed
            FROM invoices""", (month_prefix,)).fetchone()
     collected = db.execute("SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS cnt FROM payments").fetchone()
     stock = _stock_summary(db)
@@ -274,10 +274,10 @@ def _owner_dashboard(db):
     today_orders = db.execute(
         """SELECT COUNT(*) AS cnt,
                   COALESCE(SUM(CASE WHEN status <> 'Cancelled' THEN total_amount ELSE 0 END), 0) AS val
-           FROM customer_orders WHERE order_date = ?""", (today,)).fetchone()
+           FROM customer_orders WHERE order_date = %s""", (today,)).fetchone()
     all_orders = db.execute(
         """SELECT COUNT(*) AS total,
-                  COALESCE(SUM(status IN ('Pending','Confirmed')), 0) AS pending
+                  COALESCE(SUM(CASE WHEN status IN ('Pending','Confirmed') THEN 1 ELSE 0 END), 0) AS pending
            FROM customer_orders""").fetchone()
     stock = _stock_summary(db)
     due = _due_summary(db)
@@ -303,7 +303,7 @@ def _owner_dashboard(db):
            LEFT JOIN batch_materials bm ON bm.batch_id = b.batch_id
            LEFT JOIN raw_materials m ON m.material_id = bm.material_id
            WHERE b.status = 'Completed' AND b.actual_quantity > 0
-           GROUP BY b.batch_id
+           GROUP BY b.batch_id, b.batch_code, b.product_name, b.actual_quantity, b.wastage_quantity
            ORDER BY b.batch_id DESC LIMIT 6""").fetchall()
     cost_rows = [
         {**dict(r), "cost_per_packet": round(r["material_cost"] / r["actual_quantity"], 2)}
@@ -348,7 +348,7 @@ def _owner_dashboard(db):
         "todays_orders_list": db.execute(
             """SELECT o.order_id, o.order_number, o.total_amount, o.status, c.customer_name
                FROM customer_orders o JOIN customers c ON c.customer_id = o.customer_id
-               WHERE o.order_date = ? ORDER BY o.order_id DESC""", (today,)).fetchall(),
+               WHERE o.order_date = %s ORDER BY o.order_id DESC""", (today,)).fetchall(),
         "low_stock": _low_stock(db),
         "inventory": _inventory_overview(db),
         "variance_batches": variance_batches,
@@ -410,7 +410,7 @@ def dashboard_data():
     if role in ("accountant", "owner"):
         months = [r["month"] for r in db.execute(
             """SELECT month FROM (SELECT substr(invoice_date, 1, 7) AS month FROM invoices
-                                  UNION SELECT substr(payment_date, 1, 7) FROM payments)
+                                  UNION SELECT substr(payment_date, 1, 7) FROM payments) AS months
                ORDER BY month DESC LIMIT 6""")][::-1]
         invoiced = {r[0]: r[1] for r in db.execute("SELECT substr(invoice_date, 1, 7), SUM(total_amount) FROM invoices GROUP BY 1")}
         collected = {r[0]: r[1] for r in db.execute("SELECT substr(payment_date, 1, 7), SUM(amount) FROM payments GROUP BY 1")}

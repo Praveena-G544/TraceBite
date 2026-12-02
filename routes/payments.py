@@ -81,16 +81,16 @@ def payment_list():
     where, params = [], []
     if q:
         like = f"%{q.lower()}%"
-        where.append("(LOWER(i.invoice_number) LIKE ? OR LOWER(c.customer_name) LIKE ? OR LOWER(COALESCE(p.reference_number,'')) LIKE ? OR LOWER(printf('PAY-%04d', p.payment_id)) LIKE ?)")
+        where.append("(LOWER(i.invoice_number) LIKE %s OR LOWER(c.customer_name) LIKE %s OR LOWER(COALESCE(p.reference_number,'')) LIKE %s OR LOWER('PAY-' || LPAD(p.payment_id::text, 4, '0')) LIKE %s)")
         params += [like] * 4
     if method in config.PAYMENT_METHODS:
-        where.append("p.payment_method = ?")
+        where.append("p.payment_method = %s")
         params.append(method)
     if date_from:
-        where.append("p.payment_date >= ?")
+        where.append("p.payment_date >= %s")
         params.append(date_from)
     if date_to:
-        where.append("p.payment_date <= ?")
+        where.append("p.payment_date <= %s")
         params.append(date_to)
 
     payments = rows_to_dicts(db.execute(
@@ -119,14 +119,14 @@ def create_payment():
     if not v.ok:
         return api_error(v.message(), 422, v.errors)
     with transaction() as tx:
-        invoice = tx.execute("SELECT invoice_number, total_amount FROM invoices WHERE invoice_id = ?", (values["invoice_id"],)).fetchone()
+        invoice = tx.execute("SELECT invoice_number, total_amount FROM invoices WHERE invoice_id = %s", (values["invoice_id"],)).fetchone()
         balance = round(invoice["total_amount"] - invoice_paid(tx, values["invoice_id"]), 2)
         if values["amount"] > balance + 0.005:
             return api_error(f"The amount {money_text(values['amount'])} is more than the outstanding balance of "
                              f"{money_text(max(balance, 0))} on {invoice['invoice_number']}.", 409, {"amount": "More than the outstanding balance."})
         cur = tx.execute(
             """INSERT INTO payments (invoice_id, payment_date, amount, payment_method, reference_number, notes, recorded_by)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+               VALUES (%s, %s, %s, %s, %s, %s, %s)""",
             (values["invoice_id"], values["payment_date"], values["amount"], values["payment_method"],
              values["reference_number"], values["notes"], g.user["user_id"] if g.get("user") else None))
         status = refresh_invoice_status(tx, values["invoice_id"])
@@ -142,7 +142,7 @@ def create_payment():
 @role_required(*WRITE_ROLES)
 def update_payment(payment_id):
     db = get_db()
-    old = db.execute("SELECT * FROM payments WHERE payment_id = ?", (payment_id,)).fetchone()
+    old = db.execute("SELECT * FROM payments WHERE payment_id = %s", (payment_id,)).fetchone()
     if old is None:
         return api_error("That payment does not exist.", 404)
     data = dict(get_payload())
@@ -151,14 +151,14 @@ def update_payment(payment_id):
     if not v.ok:
         return api_error(v.message(), 422, v.errors)
     with transaction() as tx:
-        invoice = tx.execute("SELECT invoice_number, total_amount FROM invoices WHERE invoice_id = ?", (old["invoice_id"],)).fetchone()
+        invoice = tx.execute("SELECT invoice_number, total_amount FROM invoices WHERE invoice_id = %s", (old["invoice_id"],)).fetchone()
         balance_without_this = round(invoice["total_amount"] - (invoice_paid(tx, old["invoice_id"]) - old["amount"]), 2)
         if values["amount"] > balance_without_this + 0.005:
             return api_error(f"The amount {money_text(values['amount'])} is more than the balance of "
                              f"{money_text(balance_without_this)} available on {invoice['invoice_number']}.", 409, {"amount": "More than the balance."})
         tx.execute(
-            """UPDATE payments SET payment_date = ?, amount = ?, payment_method = ?, reference_number = ?, notes = ?
-               WHERE payment_id = ?""",
+            """UPDATE payments SET payment_date = %s, amount = %s, payment_method = %s, reference_number = %s, notes = %s
+               WHERE payment_id = %s""",
             (values["payment_date"], values["amount"], values["payment_method"], values["reference_number"], values["notes"], payment_id))
         status = refresh_invoice_status(tx, old["invoice_id"])
         log_action("UPDATE", "payments", payment_id,
@@ -171,12 +171,12 @@ def update_payment(payment_id):
 def delete_payment(payment_id):
     db = get_db()
     old = db.execute(
-        "SELECT p.*, i.invoice_number FROM payments p JOIN invoices i ON i.invoice_id = p.invoice_id WHERE p.payment_id = ?",
+        "SELECT p.*, i.invoice_number FROM payments p JOIN invoices i ON i.invoice_id = p.invoice_id WHERE p.payment_id = %s",
         (payment_id,)).fetchone()
     if old is None:
         return api_error("That payment does not exist.", 404)
     with transaction() as tx:
-        tx.execute("DELETE FROM payments WHERE payment_id = ?", (payment_id,))
+        tx.execute("DELETE FROM payments WHERE payment_id = %s", (payment_id,))
         status = refresh_invoice_status(tx, old["invoice_id"])
         log_action("DELETE", "payments", payment_id,
                    f"Deleted payment {money_text(old['amount'])} on {old['invoice_number']}; invoice now {status}", db=tx)

@@ -30,12 +30,12 @@ def order_item_progress(db, order_id):
                   COALESCE((SELECT SUM(b.actual_quantity) FROM production_batches b
                             WHERE b.order_item_id = i.item_id AND b.status = 'Completed'
                               AND b.quality_status = 'Approved'), 0) AS ready
-           FROM order_items i WHERE i.order_id = ? ORDER BY i.item_id""", (order_id,)).fetchall()
+           FROM order_items i WHERE i.order_id = %s ORDER BY i.item_id""", (order_id,)).fetchall()
 
 
 def sync_order_status(db, order_id):
     """Recalculate the order status from its batches. Returns the (possibly new) status."""
-    order = db.execute("SELECT order_number, status FROM customer_orders WHERE order_id = ?", (order_id,)).fetchone()
+    order = db.execute("SELECT order_number, status FROM customer_orders WHERE order_id = %s", (order_id,)).fetchone()
     if order is None:
         return None
     status = order["status"]
@@ -43,13 +43,13 @@ def sync_order_status(db, order_id):
         return status
 
     started = db.execute(
-        "SELECT COUNT(*) FROM production_batches WHERE order_id = ? AND status IN ('In Progress', 'Completed')",
+        "SELECT COUNT(*) FROM production_batches WHERE order_id = %s AND status IN ('In Progress', 'Completed')",
         (order_id,)).fetchone()[0]
     shipped, delivered = db.execute(
         """SELECT COALESCE(SUM(CASE WHEN status IN ('Dispatched','In Transit','Delivered') THEN quantity END), 0),
                   COALESCE(SUM(CASE WHEN status = 'Delivered' THEN quantity END), 0)
-           FROM dispatches WHERE order_id = ?""", (order_id,)).fetchone()
-    ordered = db.execute("SELECT COALESCE(SUM(quantity), 0) FROM order_items WHERE order_id = ?", (order_id,)).fetchone()[0]
+           FROM dispatches WHERE order_id = %s""", (order_id,)).fetchone()
+    ordered = db.execute("SELECT COALESCE(SUM(quantity), 0) FROM order_items WHERE order_id = %s", (order_id,)).fetchone()[0]
 
     if status in ("Pending", "Confirmed") and (started or shipped):
         status = "In Production"
@@ -62,7 +62,7 @@ def sync_order_status(db, order_id):
             status = "Completed" if all_ready else "In Production"
 
     if status != order["status"]:
-        db.execute("UPDATE customer_orders SET status = ?, updated_at = ? WHERE order_id = ?",
+        db.execute("UPDATE customer_orders SET status = %s, updated_at = %s WHERE order_id = %s",
                    (status, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), order_id))
         log_action("STATUS_CHANGE", "customer_orders", order_id,
                    f"{order['order_number']} changed from {order['status']} to {status} (automatic update from production / dispatch)", db=db)

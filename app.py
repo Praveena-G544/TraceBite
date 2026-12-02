@@ -16,7 +16,8 @@ Depends on: config.py, database/db.py, utils/*, routes/*, templates/*
 
 import importlib
 import secrets
-import sqlite3
+
+import psycopg
 
 from flask import Flask, abort, g, jsonify, render_template, request, session
 from werkzeug.exceptions import HTTPException
@@ -94,7 +95,7 @@ def register_template_helpers(app):
                 settings = helpers.get_settings()
                 if user is not None and user["role"] in ("owner", "factory_admin", "production_supervisor"):
                     unread = helpers.get_unread_alerts()
-        except sqlite3.Error:
+        except psycopg.Error:
             pass                       # never let a broken DB break the error page itself
         nav_items = config.nav_for_role(user["role"]) if user else []
         return {
@@ -131,12 +132,12 @@ def register_error_handlers(app):
                   405: "Method not allowed"}
         return respond(error.code, titles.get(error.code, error.name), error.description)
 
-    @app.errorhandler(sqlite3.IntegrityError)
+    @app.errorhandler(psycopg.IntegrityError)
     def handle_integrity(error):
         # duplicate / linked / out-of-range data: the user can fix it, so not a 500
         return respond(409, "Action not allowed", helpers.friendly_db_error(error))
 
-    @app.errorhandler(sqlite3.Error)
+    @app.errorhandler(psycopg.Error)
     def handle_db(error):
         app.logger.exception("Database error")
         return respond(500, "Database problem", helpers.friendly_db_error(error))

@@ -27,7 +27,7 @@ def order_trace(db, order_id):
     order = db.execute(
         """SELECT o.*, c.customer_id, c.customer_name, c.contact_number, c.email, c.address
            FROM customer_orders o JOIN customers c ON c.customer_id = o.customer_id
-           WHERE o.order_id = ?""", (order_id,)).fetchone()
+           WHERE o.order_id = %s""", (order_id,)).fetchone()
     if order is None:
         return None
 
@@ -35,7 +35,7 @@ def order_trace(db, order_id):
     related = [("customer_orders", order_id)]                       # records whose audit log we collect
     batches = []
 
-    for b in db.execute("SELECT * FROM production_batches WHERE order_id = ? ORDER BY batch_id", (order_id,)).fetchall():
+    for b in db.execute("SELECT * FROM production_batches WHERE order_id = %s ORDER BY batch_id", (order_id,)).fetchall():
         related += [("production_batches", b["batch_id"]), ("batch_materials", b["batch_id"])]
 
         materials = []
@@ -44,11 +44,11 @@ def order_trace(db, order_id):
                           m.supplier_id, s.supplier_name, s.contact_number, s.email
                    FROM batch_materials bm JOIN raw_materials m ON m.material_id = bm.material_id
                    LEFT JOIN suppliers s ON s.supplier_id = m.supplier_id
-                   WHERE bm.batch_id = ? ORDER BY m.material_name COLLATE NOCASE""", (b["batch_id"],)).fetchall():
+                   WHERE bm.batch_id = %s ORDER BY LOWER(m.material_name), m.material_name""", (b["batch_id"],)).fetchall():
             receipts = db.execute(
                 """SELECT t.transaction_date, t.quantity_change, t.reference_note, s.supplier_name
                    FROM material_transactions t LEFT JOIN suppliers s ON s.supplier_id = t.supplier_id
-                   WHERE t.material_id = ? AND t.transaction_type = 'RECEIPT' AND substr(t.transaction_date, 1, 10) <= ?
+                   WHERE t.material_id = %s AND t.transaction_type = 'RECEIPT' AND substr(t.transaction_date, 1, 10) <= %s
                    ORDER BY t.transaction_date DESC, t.transaction_id DESC LIMIT 3""",
                 (m["material_id"], (m["recorded_at"] or today_str())[:10])).fetchall()
             item = dict(m)
@@ -60,11 +60,11 @@ def order_trace(db, order_id):
                       m.material_name, m.unit, u.full_name
                FROM material_transactions t JOIN raw_materials m ON m.material_id = t.material_id
                LEFT JOIN users u ON u.user_id = t.performed_by
-               WHERE t.batch_id = ? ORDER BY t.transaction_date, t.transaction_id""", (b["batch_id"],)).fetchall()
+               WHERE t.batch_id = %s ORDER BY t.transaction_date, t.transaction_id""", (b["batch_id"],)).fetchall()
 
         checks = db.execute(
             """SELECT q.*, u.full_name FROM quality_checks q LEFT JOIN users u ON u.user_id = q.inspector_id
-               WHERE q.batch_id = ? ORDER BY q.inspection_date, q.inspection_id""", (b["batch_id"],)).fetchall()
+               WHERE q.batch_id = %s ORDER BY q.inspection_date, q.inspection_id""", (b["batch_id"],)).fetchall()
         related += [("quality_checks", c["inspection_id"]) for c in checks]
 
         batch = dict(b)
@@ -73,21 +73,21 @@ def order_trace(db, order_id):
                      material_cost=sum(m["quantity_used"] * m["unit_cost"] for m in materials))
         batches.append(batch)
 
-    invoice = db.execute("SELECT * FROM invoices WHERE order_id = ?", (order_id,)).fetchone()
+    invoice = db.execute("SELECT * FROM invoices WHERE order_id = %s", (order_id,)).fetchone()
     invoice_items, payments = [], []
     if invoice:
         related.append(("invoices", invoice["invoice_id"]))
-        invoice_items = rows_to_dicts(db.execute("SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY invoice_item_id",
+        invoice_items = rows_to_dicts(db.execute("SELECT * FROM invoice_items WHERE invoice_id = %s ORDER BY invoice_item_id",
                                                  (invoice["invoice_id"],)))
         payments = rows_to_dicts(db.execute(
             """SELECT p.*, u.full_name FROM payments p LEFT JOIN users u ON u.user_id = p.recorded_by
-               WHERE p.invoice_id = ? ORDER BY p.payment_date, p.payment_id""", (invoice["invoice_id"],)))
+               WHERE p.invoice_id = %s ORDER BY p.payment_date, p.payment_id""", (invoice["invoice_id"],)))
         related += [("payments", p["payment_id"]) for p in payments]
     paid = round(sum(p["amount"] for p in payments), 2)
 
     dispatches = rows_to_dicts(db.execute(
         """SELECT d.*, b.batch_code FROM dispatches d JOIN production_batches b ON b.batch_id = d.batch_id
-           WHERE d.order_id = ? ORDER BY d.dispatch_date, d.dispatch_id""", (order_id,)))
+           WHERE d.order_id = %s ORDER BY d.dispatch_date, d.dispatch_id""", (order_id,)))
     related += [("dispatches", d["dispatch_id"]) for d in dispatches]
 
     return {
@@ -142,7 +142,7 @@ def activity_for(db, related):
     """Audit-log lines for every record that belongs to the order."""
     if not related:
         return []
-    clause = " OR ".join("(table_name = ? AND record_id = ?)" for _ in related)
+    clause = " OR ".join("(table_name = %s AND record_id = %s)" for _ in related)
     params = [value for pair in related for value in pair]
     return rows_to_dicts(db.execute(
         f"""SELECT log_time, actor, action, table_name, record_id, details FROM audit_logs
@@ -153,15 +153,15 @@ def material_trace(db, material_id, date_from=None, date_to=None):
     """Where was this material used, and which customers received products made with it?"""
     material = db.execute(
         """SELECT m.*, s.supplier_name, s.contact_number, s.email FROM raw_materials m
-           LEFT JOIN suppliers s ON s.supplier_id = m.supplier_id WHERE m.material_id = ?""", (material_id,)).fetchone()
+           LEFT JOIN suppliers s ON s.supplier_id = m.supplier_id WHERE m.material_id = %s""", (material_id,)).fetchone()
     if material is None:
         return None
-    where, params = ["bm.material_id = ?"], [material_id]
+    where, params = ["bm.material_id = %s"], [material_id]
     if date_from:
-        where.append("COALESCE(b.start_date, substr(bm.recorded_at, 1, 10)) >= ?")
+        where.append("COALESCE(b.start_date, substr(bm.recorded_at, 1, 10)) >= %s")
         params.append(date_from)
     if date_to:
-        where.append("COALESCE(b.start_date, substr(bm.recorded_at, 1, 10)) <= ?")
+        where.append("COALESCE(b.start_date, substr(bm.recorded_at, 1, 10)) <= %s")
         params.append(date_to)
     uses = rows_to_dicts(db.execute(
         f"""SELECT bm.quantity_used, b.batch_id, b.batch_code, b.product_name, b.status, b.quality_status, b.start_date,
@@ -174,7 +174,7 @@ def material_trace(db, material_id, date_from=None, date_to=None):
     receipts = rows_to_dicts(db.execute(
         """SELECT t.transaction_date, t.quantity_change, t.balance_after, t.reference_note, s.supplier_name
            FROM material_transactions t LEFT JOIN suppliers s ON s.supplier_id = t.supplier_id
-           WHERE t.material_id = ? AND t.transaction_type = 'RECEIPT' ORDER BY t.transaction_date DESC, t.transaction_id DESC""",
+           WHERE t.material_id = %s AND t.transaction_type = 'RECEIPT' ORDER BY t.transaction_date DESC, t.transaction_id DESC""",
         (material_id,)))
     customers = {}
     for u in uses:

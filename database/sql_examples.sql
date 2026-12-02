@@ -1,18 +1,15 @@
 -- =====================================================================
--- TraceBite - SQL examples for VS Code
+-- TraceBite - SQL examples for pgAdmin / PostgreSQL
 -- File: database/sql_examples.sql
 --
 -- HOW TO USE
---   1. Open database/tracebite.db with a SQLite extension (see README.md).
---   2. Open a new query editor and paste one example at a time (or open this file and
---      run the statement under your cursor).
+--   1. Connect to the `tracebite` database in pgAdmin (Query Tool).
+--   2. Open this file or paste one example at a time and execute.
 --   3. After INSERT / UPDATE / DELETE, press F5 in the browser - the website reads the
 --      database on every page load, so your change appears.
 --
 -- IMPORTANT
---   * SQLite switches foreign-key checking OFF for every new connection. Run the first
---     line below at the start of each editing session so deletes/inserts that would
---     break relationships are refused.
+--   * PostgreSQL enforces foreign-key checking automatically on every connection.
 --   * The examples that change data use made-up "Sample ..." rows, so they are safe.
 --     They are numbered in the order they should be run.
 --   * Prefer the website for stock, production, invoices and payments: it keeps the
@@ -21,8 +18,6 @@
 --   * After manual changes, run:  python database/verify_database.py
 --   * Lines starting with "-- EXPECT ERROR" are examples that SHOULD be refused.
 -- =====================================================================
-
-PRAGMA foreign_keys = ON;
 
 -- =====================================================================
 -- A. SELECT  (read data - always safe)
@@ -65,7 +60,7 @@ WHERE b.batch_code = 'BATCH-2026-002' ORDER BY q.inspection_id;
 SELECT i.invoice_number, i.status, i.total_amount, COALESCE(SUM(p.amount), 0) AS paid,
        i.total_amount - COALESCE(SUM(p.amount), 0) AS balance
 FROM invoices i LEFT JOIN payments p ON p.invoice_id = i.invoice_id
-GROUP BY i.invoice_id ORDER BY i.invoice_number;
+GROUP BY i.invoice_id, i.invoice_number, i.status, i.total_amount ORDER BY i.invoice_number;
 
 -- A8. Dispatches that are not delivered yet
 SELECT d.dispatch_number, o.order_number, d.quantity, d.status, d.transporter, d.tracking_number
@@ -76,9 +71,10 @@ WHERE d.status NOT IN ('Delivered', 'Returned');
 SELECT log_time, actor, action, table_name, record_id, details
 FROM audit_logs ORDER BY log_id DESC LIMIT 10;
 
--- A10. Health checks built into SQLite
-PRAGMA foreign_key_check;
-PRAGMA integrity_check;
+-- A10. Health checks built into PostgreSQL (unvalidated constraints = 0 rows)
+SELECT conname, conrelid::regclass AS table_name
+FROM pg_constraint
+WHERE NOT convalidated;
 
 -- =====================================================================
 -- B. INSERT  (add rows)
@@ -109,7 +105,7 @@ FROM raw_materials WHERE material_name = 'Sample Salt';
 SELECT m.material_name, m.quantity, SUM(t.quantity_change) AS history
 FROM raw_materials m JOIN material_transactions t ON t.material_id = m.material_id
 WHERE m.material_name = 'Sample Salt'
-GROUP BY m.material_id HAVING ABS(m.quantity - SUM(t.quantity_change)) > 0.0001;
+GROUP BY m.material_id, m.material_name, m.quantity HAVING ABS(m.quantity - SUM(t.quantity_change)) > 0.0001;
 
 -- =====================================================================
 -- C. UPDATE  (change rows - always use WHERE!)
@@ -156,7 +152,7 @@ SELECT customer_name, gst_number FROM customers WHERE gst_number IS NOT NULL;
 ALTER TABLE customers DROP COLUMN gst_number;
 
 -- E4. A view = a saved query you can SELECT from like a table
-CREATE VIEW IF NOT EXISTS v_order_overview AS
+CREATE OR REPLACE VIEW v_order_overview AS
 SELECT o.order_number, c.customer_name, o.status, o.total_amount
 FROM customer_orders o JOIN customers c ON c.customer_id = o.customer_id;
 

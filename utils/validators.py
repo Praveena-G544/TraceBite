@@ -155,7 +155,7 @@ class Validator:
             return None
         if not (IDENT_RE.match(table) and IDENT_RE.match(id_column)):
             raise ValueError("Invalid table or column name")
-        found = db.execute(f"SELECT 1 FROM {table} WHERE {id_column} = ?", (number,)).fetchone()
+        found = db.execute(f"SELECT 1 FROM {table} WHERE {id_column} = %s", (number,)).fetchone()
         if not found:
             return self._fail(field, f"The selected {label.lower()} does not exist.")
         return number

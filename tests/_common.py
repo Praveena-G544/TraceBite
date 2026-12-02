@@ -1,20 +1,28 @@
 """
 tests/_common.py
-One shared test app + temporary database for ALL test files, so they can be
-run together:   python -m unittest discover -s tests -t . -v
-Your real tracebite.db is never touched.
+One shared test app + temporary PostgreSQL test database (tracebite_test) for ALL test files:
+    python -m unittest discover -s tests -t . -v
+Your real PostgreSQL `tracebite` database is never touched.
 """
 
+import os
+import re
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from database import db as dbmod  # noqa: E402
 
-_tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-dbmod.DATABASE_PATH = Path(_tmp.name) / "test.db"     # redirect BEFORE the app is created
+# Redirect to the dedicated test database BEFORE importing app (which runs init_db())
+TEST_DB_NAME = os.environ.get("PGTESTDATABASE", dbmod.PGTESTDATABASE)
+dbmod.PGDATABASE = TEST_DB_NAME
+dbmod._ensure_database_exists(TEST_DB_NAME)
+
+# Start each test run with a clean demo database in tracebite_test
+_init_conn = dbmod.get_connection(TEST_DB_NAME)
+_init_conn.executescript("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;")
+_init_conn.close()
 
 import app as app_module  # noqa: E402
 
@@ -23,20 +31,17 @@ app.config["TESTING"] = True
 DB_PATH = dbmod.DATABASE_PATH
 
 
-# ---------------------------------------------------------------------
-# Shared helpers for the module tests
-# ---------------------------------------------------------------------
-import re        # noqa: E402
-import sqlite3   # noqa: E402
+def get_test_conn():
+    return dbmod.get_connection(TEST_DB_NAME)
 
 
 def db_query(sql, params=()):
-    """Read straight from the test database file (like VS Code would)."""
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    rows = conn.execute(sql, params).fetchall()
-    conn.close()
-    return rows
+    """Read straight from the PostgreSQL test database."""
+    conn = get_test_conn()
+    try:
+        return conn.execute(sql, params).fetchall()
+    finally:
+        conn.close()
 
 
 class Client:

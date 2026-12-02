@@ -14,9 +14,9 @@ Depends on: database/db.py
 """
 
 import re
-import sqlite3
 from datetime import date, datetime
 
+import psycopg
 from flask import g, jsonify, request
 
 from database.db import get_db
@@ -45,7 +45,7 @@ def get_unread_alerts(limit=6, db=None):
     rows = db.execute(
         """SELECT alert_id, alert_type, severity, message, created_at
            FROM alerts WHERE is_read = 0
-           ORDER BY created_at DESC, alert_id DESC LIMIT ?""", (limit,)).fetchall()
+           ORDER BY created_at DESC, alert_id DESC LIMIT %s""", (limit,)).fetchall()
     return {"count": count, "rows": rows}
 
 
@@ -72,7 +72,7 @@ def next_number(kind, year=None, db=None):
     year = year or date.today().year
     stem = f"{prefix}-{year}-"
     rows = (db or get_db()).execute(
-        f"SELECT {column} FROM {table} WHERE {column} LIKE ?", (stem + "%",)).fetchall()
+        f"SELECT {column} FROM {table} WHERE {column} LIKE %s", (stem + "%",)).fetchall()
     highest = 0
     for row in rows:
         tail = row[0][len(stem):]
@@ -160,7 +160,7 @@ def get_payload():
 
 
 def rows_to_dicts(rows):
-    """sqlite3.Row objects -> plain dicts (needed for |tojson in templates)."""
+    """Database row objects -> plain dicts (needed for |tojson in templates)."""
     return [dict(row) for row in rows]
 
 
@@ -177,21 +177,26 @@ def api_error(message="Something went wrong.", status=400, errors=None):
 # ---------------------------------------------------------------------
 def friendly_db_error(exc):
     text = str(exc)
+    diag = getattr(exc, "diag", None)
     column = ""
-    if ":" in text:
+    if diag and getattr(diag, "column_name", None):
+        column = diag.column_name.replace("_", " ")
+    elif diag and getattr(diag, "constraint_name", None):
+        column = diag.constraint_name.replace("_", " ")
+    elif ":" in text:
         column = text.split(":", 1)[1].strip().split(",")[0].split(".")[-1].replace("_", " ")
-    if "UNIQUE constraint failed" in text:
+
+    if isinstance(exc, psycopg.errors.UniqueViolation) or "duplicate key value violates unique constraint" in text or "UNIQUE constraint failed" in text:
         return f"A record with the same {column or 'value'} already exists."
-    if "FOREIGN KEY constraint failed" in text:
+    if isinstance(exc, psycopg.errors.ForeignKeyViolation) or "violates foreign key constraint" in text or "FOREIGN KEY constraint failed" in text:
         return ("This action is not allowed because the record is linked to other records, "
                 "or it points to a record that does not exist.")
-    if "NOT NULL constraint failed" in text:
+    if isinstance(exc, psycopg.errors.NotNullViolation) or "violates not-null constraint" in text or "NOT NULL constraint failed" in text:
         return f"{(column or 'A required field').capitalize()} is required."
-    if "CHECK constraint failed" in text:
+    if isinstance(exc, psycopg.errors.CheckViolation) or "violates check constraint" in text or "CHECK constraint failed" in text:
         return "One of the values is outside the allowed range (for example a negative quantity or an invalid status)."
-    if isinstance(exc, sqlite3.OperationalError) and "locked" in text:
-        return ("The database is busy. Close tracebite.db in VS Code (or finish any open "
-                "SQL edit), then try again.")
+    if isinstance(exc, psycopg.OperationalError):
+        return "Could not connect to the PostgreSQL database. Check that the PostgreSQL service is running and try again."
     return "A database error occurred. Please check your input and try again."
 
 

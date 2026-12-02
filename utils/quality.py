@@ -20,7 +20,7 @@ def batch_quality_summary(db, batch_id):
     """Latest result per required parameter + whether the batch may be approved."""
     rows = db.execute(
         """SELECT inspection_id, quality_parameter, result, inspection_date
-           FROM quality_checks WHERE batch_id = ? AND is_required = 1
+           FROM quality_checks WHERE batch_id = %s AND is_required = 1
            ORDER BY inspection_date, inspection_id""", (batch_id,)).fetchall()
     latest = {}
     for row in rows:                                   # later rows replace earlier ones
@@ -41,11 +41,11 @@ def batch_quality_summary(db, batch_id):
 def refresh_quality_status(db, batch_id):
     """After an inspection is added/edited/deleted: an Approved batch whose
     required checks no longer all pass goes back to 'Pending' approval."""
-    batch = db.execute("SELECT batch_code, quality_status FROM production_batches WHERE batch_id = ?",
+    batch = db.execute("SELECT batch_code, quality_status FROM production_batches WHERE batch_id = %s",
                        (batch_id,)).fetchone()
     if batch is None or batch["quality_status"] != "Approved":
         return
     if not batch_quality_summary(db, batch_id)["ready"]:
-        db.execute("UPDATE production_batches SET quality_status = 'Pending' WHERE batch_id = ?", (batch_id,))
+        db.execute("UPDATE production_batches SET quality_status = 'Pending' WHERE batch_id = %s", (batch_id,))
         log_action("STATUS_CHANGE", "production_batches", batch_id,
                    f"{batch['batch_code']} quality approval withdrawn: required checks no longer all pass", db=db)

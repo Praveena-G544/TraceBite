@@ -195,9 +195,9 @@ class PaymentTests(Base):
 
     def test_status_follows_dates_without_any_action(self):
         iid = self.invoice(self.order(qty=1, price=100))
-        _common_conn = __import__("sqlite3").connect(_common.DB_PATH)           # simulate time passing: due date in the past
-        _common_conn.execute("UPDATE invoices SET due_date='2026-01-31', invoice_date='2026-01-01' WHERE invoice_id=?", (iid,))
-        _common_conn.commit(); _common_conn.close()
+        _common_conn = _common.get_test_conn()                                   # simulate time passing: due date in the past
+        _common_conn.execute("UPDATE invoices SET due_date='2026-01-31', invoice_date='2026-01-01' WHERE invoice_id=%s", (iid,))
+        _common_conn.close()
         self.manager.page("/payments")                                           # just opening the page recalculates
         self.assertEqual(self.inv_row(iid)["status"], "Overdue")
         log = db_query("SELECT actor FROM audit_logs WHERE table_name='invoices' AND record_id=? AND action='STATUS_CHANGE' ORDER BY log_id DESC", (iid,))[0]
@@ -370,8 +370,8 @@ class SettingsTests(Base):
     def test_backup(self):
         status, body = self.admin.api("POST", "/api/settings/backup")
         self.assertEqual(status, 200, body)
-        name = re.search(r"(tracebite_\d{8}_\d{6}\.db)", body["message"]).group(1)
-        self.assertTrue((_common.DB_PATH.parent / "backups" / name).exists())
+        name = re.search(r"(tracebite_\d{8}_\d{6}\.(?:sql|db))", body["message"]).group(1)
+        self.assertTrue((_common.dbmod.BACKUP_DIR / name).exists())
         self.assertIn(name, self.admin.page("/settings"))
         self.assertEqual(self.manager.api("POST", "/api/settings/backup")[0], 403)
 

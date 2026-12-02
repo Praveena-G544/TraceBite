@@ -3,7 +3,7 @@
 -- File: database/seed.sql
 -- All rows below are SAMPLE / DEMO data (is_demo = 1 where the table
 -- has that column). Names, phone numbers and emails are fictional.
--- Loaded ONLY when tracebite.db is created for the first time.
+-- Loaded ONLY when the database is seeded for the first time.
 --
 -- Demo story (all records are linked, so traceability works):
 --   ORD-0001 -> BATCH-001 -> materials -> QC pass -> INV-0001 -> DSP-0001 -> 2 payments  (Delivered, Paid)
@@ -20,7 +20,7 @@
 -- '__SET_BY_APP__' is replaced by a hashed password by database/db.py.
 -- =====================================================================
 
-BEGIN TRANSACTION;
+BEGIN;
 
 -- ---------------------------------------------------------------------
 -- SETTINGS
@@ -340,5 +340,25 @@ INSERT INTO audit_logs (log_time, user_id, actor, action, table_name, record_id,
  ('2026-11-18 17:00:00', 3, 'productionsupervisor@tracebite.com', 'STATUS_CHANGE', 'production_batches', 6, 'BATCH-2026-006 completed and quality-approved'),
  ('2026-11-19 09:00:00', 3, 'productionsupervisor@tracebite.com', 'CREATE',        'production_batches', 7, 'Created BATCH-2026-007 for ORD-2026-0009 (Mixture 250g)'),
  ('2026-11-19 10:00:00', 2, 'factoryadmin@tracebite.com',         'CREATE',        'dispatches',         4, 'Created DSP-2026-0004 (Murukku 200g, 290 packs)');
+
+-- ---------------------------------------------------------------------
+-- Sync PostgreSQL identity sequences after inserting explicit IDs
+-- ---------------------------------------------------------------------
+SELECT setval(pg_get_serial_sequence('users', 'user_id'), COALESCE((SELECT MAX(user_id) FROM users), 1), (SELECT COUNT(*) > 0 FROM users));
+SELECT setval(pg_get_serial_sequence('customers', 'customer_id'), COALESCE((SELECT MAX(customer_id) FROM customers), 1), (SELECT COUNT(*) > 0 FROM customers));
+SELECT setval(pg_get_serial_sequence('suppliers', 'supplier_id'), COALESCE((SELECT MAX(supplier_id) FROM suppliers), 1), (SELECT COUNT(*) > 0 FROM suppliers));
+SELECT setval(pg_get_serial_sequence('raw_materials', 'material_id'), COALESCE((SELECT MAX(material_id) FROM raw_materials), 1), (SELECT COUNT(*) > 0 FROM raw_materials));
+SELECT setval(pg_get_serial_sequence('customer_orders', 'order_id'), COALESCE((SELECT MAX(order_id) FROM customer_orders), 1), (SELECT COUNT(*) > 0 FROM customer_orders));
+SELECT setval(pg_get_serial_sequence('order_items', 'item_id'), COALESCE((SELECT MAX(item_id) FROM order_items), 1), (SELECT COUNT(*) > 0 FROM order_items));
+SELECT setval(pg_get_serial_sequence('production_batches', 'batch_id'), COALESCE((SELECT MAX(batch_id) FROM production_batches), 1), (SELECT COUNT(*) > 0 FROM production_batches));
+SELECT setval(pg_get_serial_sequence('batch_materials', 'batch_material_id'), COALESCE((SELECT MAX(batch_material_id) FROM batch_materials), 1), (SELECT COUNT(*) > 0 FROM batch_materials));
+SELECT setval(pg_get_serial_sequence('material_transactions', 'transaction_id'), COALESCE((SELECT MAX(transaction_id) FROM material_transactions), 1), (SELECT COUNT(*) > 0 FROM material_transactions));
+SELECT setval(pg_get_serial_sequence('quality_checks', 'inspection_id'), COALESCE((SELECT MAX(inspection_id) FROM quality_checks), 1), (SELECT COUNT(*) > 0 FROM quality_checks));
+SELECT setval(pg_get_serial_sequence('invoices', 'invoice_id'), COALESCE((SELECT MAX(invoice_id) FROM invoices), 1), (SELECT COUNT(*) > 0 FROM invoices));
+SELECT setval(pg_get_serial_sequence('invoice_items', 'invoice_item_id'), COALESCE((SELECT MAX(invoice_item_id) FROM invoice_items), 1), (SELECT COUNT(*) > 0 FROM invoice_items));
+SELECT setval(pg_get_serial_sequence('dispatches', 'dispatch_id'), COALESCE((SELECT MAX(dispatch_id) FROM dispatches), 1), (SELECT COUNT(*) > 0 FROM dispatches));
+SELECT setval(pg_get_serial_sequence('payments', 'payment_id'), COALESCE((SELECT MAX(payment_id) FROM payments), 1), (SELECT COUNT(*) > 0 FROM payments));
+SELECT setval(pg_get_serial_sequence('alerts', 'alert_id'), COALESCE((SELECT MAX(alert_id) FROM alerts), 1), (SELECT COUNT(*) > 0 FROM alerts));
+SELECT setval(pg_get_serial_sequence('audit_logs', 'log_id'), COALESCE((SELECT MAX(log_id) FROM audit_logs), 1), (SELECT COUNT(*) > 0 FROM audit_logs));
 
 COMMIT;

@@ -40,13 +40,13 @@ def _validate(db, data, supplier_id=None):
     }
     if values["supplier_name"]:
         clash = db.execute(
-            "SELECT 1 FROM suppliers WHERE LOWER(supplier_name) = LOWER(?) AND supplier_id <> ?",
+            "SELECT 1 FROM suppliers WHERE LOWER(supplier_name) = LOWER(%s) AND supplier_id <> %s",
             (values["supplier_name"], supplier_id or 0)).fetchone()
         if clash:
             v.add_error("supplier_name", "A supplier with this name already exists.")
     if values["email"]:
         clash = db.execute(
-            "SELECT 1 FROM suppliers WHERE LOWER(email) = ? AND supplier_id <> ?",
+            "SELECT 1 FROM suppliers WHERE LOWER(email) = %s AND supplier_id <> %s",
             (values["email"], supplier_id or 0)).fetchone()
         if clash:
             v.add_error("email", "Another supplier already uses this email address.")
@@ -63,11 +63,11 @@ def supplier_list():
     params = []
     if q:
         like = f"%{q.lower()}%"
-        sql += """ WHERE LOWER(s.supplier_name) LIKE ? OR s.contact_number LIKE ?
-                   OR LOWER(COALESCE(s.email, '')) LIKE ? OR LOWER(COALESCE(s.supplied_material_details, '')) LIKE ?
-                   OR LOWER(printf('S-%03d', s.supplier_id)) LIKE ?"""
+        sql += """ WHERE LOWER(s.supplier_name) LIKE %s OR s.contact_number LIKE %s
+                   OR LOWER(COALESCE(s.email, '')) LIKE %s OR LOWER(COALESCE(s.supplied_material_details, '')) LIKE %s
+                   OR LOWER('S-' || LPAD(s.supplier_id::text, 3, '0')) LIKE %s"""
         params = [like, f"%{q}%", like, like, like]
-    sql += " ORDER BY s.supplier_name COLLATE NOCASE"
+    sql += " ORDER BY LOWER(s.supplier_name), s.supplier_name"
     return render_template("suppliers.html", suppliers=rows_to_dicts(get_db().execute(sql, params)), q=q)
 
 
@@ -75,16 +75,16 @@ def supplier_list():
 @role_required(*READ_ROLES)
 def supplier_detail(supplier_id):
     db = get_db()
-    supplier = db.execute("SELECT supplier_id AS id, * FROM suppliers WHERE supplier_id = ?", (supplier_id,)).fetchone()
+    supplier = db.execute("SELECT supplier_id AS id, * FROM suppliers WHERE supplier_id = %s", (supplier_id,)).fetchone()
     if supplier is None:
         abort(404, "That supplier does not exist.")
     materials = db.execute(
         """SELECT material_id, material_name, category, quantity, unit, min_stock_level, unit_cost, expiry_date
-           FROM raw_materials WHERE supplier_id = ? ORDER BY material_name COLLATE NOCASE""", (supplier_id,)).fetchall()
+           FROM raw_materials WHERE supplier_id = %s ORDER BY LOWER(material_name), material_name""", (supplier_id,)).fetchall()
     deliveries = db.execute(
         """SELECT t.transaction_date, t.quantity_change, t.reference_note, m.material_name, m.unit, m.material_id
            FROM material_transactions t JOIN raw_materials m ON m.material_id = t.material_id
-           WHERE t.supplier_id = ? AND t.transaction_type = 'RECEIPT'
+           WHERE t.supplier_id = %s AND t.transaction_type = 'RECEIPT'
            ORDER BY t.transaction_date DESC, t.transaction_id DESC LIMIT 15""", (supplier_id,)).fetchall()
     return render_template("supplier_detail.html", supplier=dict(supplier), materials=materials, deliveries=deliveries)
 
@@ -98,7 +98,7 @@ def create_supplier():
     with transaction() as tx:
         cur = tx.execute(
             """INSERT INTO suppliers (supplier_name, contact_number, email, address, supplied_material_details)
-               VALUES (?, ?, ?, ?, ?)""",
+               VALUES (%s, %s, %s, %s, %s)""",
             (values["supplier_name"], values["contact_number"], values["email"], values["address"],
              values["supplied_material_details"]))
         log_action("CREATE", "suppliers", cur.lastrowid, f"Added supplier {values['supplier_name']}", db=tx)
@@ -109,7 +109,7 @@ def create_supplier():
 @role_required(*WRITE_ROLES)
 def update_supplier(supplier_id):
     db = get_db()
-    old = db.execute("SELECT * FROM suppliers WHERE supplier_id = ?", (supplier_id,)).fetchone()
+    old = db.execute("SELECT * FROM suppliers WHERE supplier_id = %s", (supplier_id,)).fetchone()
     if old is None:
         return api_error("That supplier does not exist.", 404)
     v, values = _validate(db, get_payload(), supplier_id)
@@ -117,8 +117,8 @@ def update_supplier(supplier_id):
         return api_error(v.message(), 422, v.errors)
     with transaction() as tx:
         tx.execute(
-            """UPDATE suppliers SET supplier_name = ?, contact_number = ?, email = ?, address = ?,
-                      supplied_material_details = ? WHERE supplier_id = ?""",
+            """UPDATE suppliers SET supplier_name = %s, contact_number = %s, email = %s, address = %s,
+                      supplied_material_details = %s WHERE supplier_id = %s""",
             (values["supplier_name"], values["contact_number"], values["email"], values["address"],
              values["supplied_material_details"], supplier_id))
         log_action("UPDATE", "suppliers", supplier_id,
@@ -130,14 +130,14 @@ def update_supplier(supplier_id):
 @role_required(*WRITE_ROLES)
 def delete_supplier(supplier_id):
     db = get_db()
-    supplier = db.execute("SELECT supplier_name FROM suppliers WHERE supplier_id = ?", (supplier_id,)).fetchone()
+    supplier = db.execute("SELECT supplier_name FROM suppliers WHERE supplier_id = %s", (supplier_id,)).fetchone()
     if supplier is None:
         return api_error("That supplier does not exist.", 404)
-    count = db.execute("SELECT COUNT(*) FROM raw_materials WHERE supplier_id = ?", (supplier_id,)).fetchone()[0]
+    count = db.execute("SELECT COUNT(*) FROM raw_materials WHERE supplier_id = %s", (supplier_id,)).fetchone()[0]
     if count:
         return api_error(f"{supplier['supplier_name']} cannot be deleted because {count} raw material"
                          f"{'s are' if count != 1 else ' is'} linked to it. Re-assign or remove those materials first.", 409)
     with transaction() as tx:
-        tx.execute("DELETE FROM suppliers WHERE supplier_id = ?", (supplier_id,))
+        tx.execute("DELETE FROM suppliers WHERE supplier_id = %s", (supplier_id,))
         log_action("DELETE", "suppliers", supplier_id, f"Deleted supplier {supplier['supplier_name']}", db=tx)
     return api_success(f"Supplier “{supplier['supplier_name']}” was deleted.")

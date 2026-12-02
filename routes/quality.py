@@ -65,7 +65,7 @@ def validate_check(db, data):
     if v.ok and values["result"] == "Fail" and not values["corrective_action"]:
         v.add_error("corrective_action", "Describe the corrective action for a failed inspection.")
     if v.ok:
-        batch = db.execute("SELECT batch_code, status, start_date FROM production_batches WHERE batch_id = ?", (batch_id,)).fetchone()
+        batch = db.execute("SELECT batch_code, status, start_date FROM production_batches WHERE batch_id = %s", (batch_id,)).fetchone()
         if batch["status"] == "Planned":
             v.add_error("batch_id", "A planned batch has not started production, so it cannot be inspected yet.")
         elif batch["start_date"] and date < batch["start_date"]:
@@ -74,10 +74,10 @@ def validate_check(db, data):
 
 
 def raise_failure_alert(tx, batch_id, values, inspection_id):
-    batch = tx.execute("SELECT batch_code FROM production_batches WHERE batch_id = ?", (batch_id,)).fetchone()
+    batch = tx.execute("SELECT batch_code FROM production_batches WHERE batch_id = %s", (batch_id,)).fetchone()
     tx.execute(
         """INSERT INTO alerts (alert_type, severity, message, related_table, related_id, created_at)
-           VALUES ('QUALITY_FAILURE', 'Critical', ?, 'quality_checks', ?, ?)""",
+           VALUES ('QUALITY_FAILURE', 'Critical', %s, 'quality_checks', %s, %s)""",
         (f"{batch['batch_code']} failed {values['quality_parameter']} (observed {values['observed_value']}, expected {values['expected_value']}).",
          inspection_id, datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
 
@@ -95,34 +95,37 @@ def quality_list():
     where, params = [], []
     if q:
         like = f"%{q.lower()}%"
-        where.append("(LOWER(q.quality_parameter) LIKE ? OR LOWER(COALESCE(q.remarks,'')) LIKE ? OR LOWER(COALESCE(q.corrective_action,'')) LIKE ? OR LOWER(b.batch_code) LIKE ?)")
+        where.append("(LOWER(q.quality_parameter) LIKE %s OR LOWER(COALESCE(q.remarks,'')) LIKE %s OR LOWER(COALESCE(q.corrective_action,'')) LIKE %s OR LOWER(b.batch_code) LIKE %s)")
         params += [like] * 4
     if batch.isdigit():
-        where.append("q.batch_id = ?")
+        where.append("q.batch_id = %s")
         params.append(int(batch))
     if result in config.QUALITY_RESULTS:
-        where.append("q.result = ?")
+        where.append("q.result = %s")
         params.append(result)
     if date_from:
-        where.append("q.inspection_date >= ?")
+        where.append("q.inspection_date >= %s")
         params.append(date_from)
     if date_to:
-        where.append("q.inspection_date <= ?")
+        where.append("q.inspection_date <= %s")
         params.append(date_to)
 
     rows = db.execute(
         f"""SELECT q.*, q.inspection_id AS id, b.batch_code, u.full_name AS inspector,
-                   (q.result = 'Fail' AND NOT EXISTS (
+                   CASE WHEN q.result = 'Fail' AND NOT EXISTS (
                        SELECT 1 FROM quality_checks q2 WHERE q2.batch_id = q.batch_id
                          AND LOWER(q2.quality_parameter) = LOWER(q.quality_parameter)
-                         AND q2.result = 'Pass' AND q2.inspection_id > q.inspection_id)) AS unresolved
+                         AND q2.result = 'Pass' AND q2.inspection_id > q.inspection_id)
+                        THEN 1 ELSE 0 END AS unresolved
             FROM quality_checks q JOIN production_batches b ON b.batch_id = q.batch_id
             LEFT JOIN users u ON u.user_id = q.inspector_id
             {'WHERE ' + ' AND '.join(where) if where else ''}
             ORDER BY q.inspection_date DESC, q.inspection_id DESC""", params).fetchall()
 
     summary = db.execute(
-        """SELECT COUNT(*) AS total, COALESCE(SUM(result = 'Pass'), 0) AS passed, COALESCE(SUM(result = 'Fail'), 0) AS failed
+        """SELECT COUNT(*) AS total,
+                  COALESCE(SUM(CASE WHEN result = 'Pass' THEN 1 ELSE 0 END), 0) AS passed,
+                  COALESCE(SUM(CASE WHEN result = 'Fail' THEN 1 ELSE 0 END), 0) AS failed
            FROM quality_checks""").fetchone()
     unresolved = db.execute(
         """SELECT COUNT(*) FROM quality_checks q WHERE q.result = 'Fail' AND NOT EXISTS (
@@ -149,12 +152,12 @@ def create_check():
         cur = tx.execute(
             """INSERT INTO quality_checks (batch_id, inspection_date, inspector_id, quality_parameter, expected_value,
                       observed_value, result, is_required, remarks, corrective_action)
-               VALUES (:batch_id, :inspection_date, :inspector_id, :quality_parameter, :expected_value,
-                       :observed_value, :result, :is_required, :remarks, :corrective_action)""", values)
+               VALUES (%(batch_id)s, %(inspection_date)s, %(inspector_id)s, %(quality_parameter)s, %(expected_value)s,
+                       %(observed_value)s, %(result)s, %(is_required)s, %(remarks)s, %(corrective_action)s)""", values)
         if values["result"] == "Fail":
             raise_failure_alert(tx, values["batch_id"], values, cur.lastrowid)
         refresh_quality_status(tx, values["batch_id"])
-        sync_order_status(tx, tx.execute("SELECT order_id FROM production_batches WHERE batch_id = ?", (values["batch_id"],)).fetchone()[0])
+        sync_order_status(tx, tx.execute("SELECT order_id FROM production_batches WHERE batch_id = %s", (values["batch_id"],)).fetchone()[0])
         log_action("CREATE", "quality_checks", cur.lastrowid,
                    f"{values['result']}: {values['quality_parameter']} on batch #{values['batch_id']} (observed {values['observed_value']})", db=tx)
     return api_success(f"Inspection recorded: {values['result']}.", 201, id=cur.lastrowid)
@@ -164,7 +167,7 @@ def create_check():
 @role_required(*QC_ROLES)
 def update_check(inspection_id):
     db = get_db()
-    old = db.execute("SELECT * FROM quality_checks WHERE inspection_id = ?", (inspection_id,)).fetchone()
+    old = db.execute("SELECT * FROM quality_checks WHERE inspection_id = %s", (inspection_id,)).fetchone()
     if old is None:
         return api_error("That inspection does not exist.", 404)
     v, values = validate_check(db, get_payload())
@@ -172,14 +175,14 @@ def update_check(inspection_id):
         return api_error(v.message(), 422, v.errors)
     with transaction() as tx:
         tx.execute(
-            """UPDATE quality_checks SET batch_id = :batch_id, inspection_date = :inspection_date,
-                      inspector_id = :inspector_id, quality_parameter = :quality_parameter,
-                      expected_value = :expected_value, observed_value = :observed_value, result = :result,
-                      is_required = :is_required, remarks = :remarks, corrective_action = :corrective_action
-               WHERE inspection_id = :id""", {**values, "id": inspection_id})
+            """UPDATE quality_checks SET batch_id = %(batch_id)s, inspection_date = %(inspection_date)s,
+                      inspector_id = %(inspector_id)s, quality_parameter = %(quality_parameter)s,
+                      expected_value = %(expected_value)s, observed_value = %(observed_value)s, result = %(result)s,
+                      is_required = %(is_required)s, remarks = %(remarks)s, corrective_action = %(corrective_action)s
+               WHERE inspection_id = %(id)s""", {**values, "id": inspection_id})
         for batch_id in {old["batch_id"], values["batch_id"]}:
             refresh_quality_status(tx, batch_id)
-            sync_order_status(tx, tx.execute("SELECT order_id FROM production_batches WHERE batch_id = ?", (batch_id,)).fetchone()[0])
+            sync_order_status(tx, tx.execute("SELECT order_id FROM production_batches WHERE batch_id = %s", (batch_id,)).fetchone()[0])
         log_action("UPDATE", "quality_checks", inspection_id,
                    f"Edited inspection #{inspection_id}: {describe_changes(old, values)}", db=tx)
     return api_success("Inspection was saved.", id=inspection_id)
@@ -189,13 +192,13 @@ def update_check(inspection_id):
 @role_required("owner")
 def delete_check(inspection_id):
     db = get_db()
-    old = db.execute("SELECT * FROM quality_checks WHERE inspection_id = ?", (inspection_id,)).fetchone()
+    old = db.execute("SELECT * FROM quality_checks WHERE inspection_id = %s", (inspection_id,)).fetchone()
     if old is None:
         return api_error("That inspection does not exist.", 404)
     with transaction() as tx:
-        tx.execute("DELETE FROM quality_checks WHERE inspection_id = ?", (inspection_id,))
+        tx.execute("DELETE FROM quality_checks WHERE inspection_id = %s", (inspection_id,))
         refresh_quality_status(tx, old["batch_id"])
-        sync_order_status(tx, tx.execute("SELECT order_id FROM production_batches WHERE batch_id = ?", (old["batch_id"],)).fetchone()[0])
+        sync_order_status(tx, tx.execute("SELECT order_id FROM production_batches WHERE batch_id = %s", (old["batch_id"],)).fetchone()[0])
         log_action("DELETE", "quality_checks", inspection_id,
                    f"Deleted inspection #{inspection_id} ({old['quality_parameter']}: {old['result']})", db=tx)
     return api_success("Inspection was deleted.")

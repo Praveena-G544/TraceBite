@@ -29,7 +29,7 @@ def load_current_user():
     user_id = session.get("user_id")
     if user_id:
         g.user = get_db().execute(
-            "SELECT user_id, username, full_name, role FROM users WHERE user_id = ? AND is_active = 1",
+            "SELECT user_id, username, full_name, role FROM users WHERE user_id = %s AND is_active = 1",
             (user_id,),
         ).fetchone()
         if g.user is None:

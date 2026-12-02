@@ -8,7 +8,6 @@ Uses a temporary database copy - your real tracebite.db is never touched.
 """
 
 import re
-import sqlite3
 import sys
 import unittest
 from pathlib import Path
@@ -35,9 +34,8 @@ class Phase3Tests(unittest.TestCase):
         self.client.post("/login", data={"email": "owner@tracebite.com", "password": "owner123", "csrf_token": "tok"})
 
     def sql(self, statement, params=()):
-        c = sqlite3.connect(_common.DB_PATH)
+        c = _common.get_test_conn()
         c.execute(statement, params)
-        c.commit()
         c.close()
 
     # -- layout

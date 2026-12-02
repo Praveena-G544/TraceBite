@@ -26,11 +26,11 @@ def money_text(value):
 
 
 def invoice_paid(db, invoice_id):
-    return db.execute("SELECT COALESCE(SUM(amount), 0) FROM payments WHERE invoice_id = ?", (invoice_id,)).fetchone()[0]
+    return db.execute("SELECT COALESCE(SUM(amount), 0) FROM payments WHERE invoice_id = %s", (invoice_id,)).fetchone()[0]
 
 
 def invoice_balance(db, invoice_id):
-    total = db.execute("SELECT total_amount FROM invoices WHERE invoice_id = ?", (invoice_id,)).fetchone()[0]
+    total = db.execute("SELECT total_amount FROM invoices WHERE invoice_id = %s", (invoice_id,)).fetchone()[0]
     return round(total - invoice_paid(db, invoice_id), 2)
 
 
@@ -45,26 +45,26 @@ def compute_status(total, paid, due_date, today=None):
 
 def _apply_status(db, invoice, paid, new_status):
     """Write a status change and keep the OVERDUE_INVOICE alert in step."""
-    db.execute("UPDATE invoices SET status = ? WHERE invoice_id = ?", (new_status, invoice["invoice_id"]))
+    db.execute("UPDATE invoices SET status = %s WHERE invoice_id = %s", (new_status, invoice["invoice_id"]))
     if new_status == "Overdue":
         exists = db.execute(
             """SELECT 1 FROM alerts WHERE alert_type = 'OVERDUE_INVOICE' AND related_table = 'invoices'
-               AND related_id = ? AND is_read = 0""", (invoice["invoice_id"],)).fetchone()
+               AND related_id = %s AND is_read = 0""", (invoice["invoice_id"],)).fetchone()
         if not exists:
             db.execute(
                 """INSERT INTO alerts (alert_type, severity, message, related_table, related_id, created_at)
-                   VALUES ('OVERDUE_INVOICE', 'Warning', ?, 'invoices', ?, ?)""",
+                   VALUES ('OVERDUE_INVOICE', 'Warning', %s, 'invoices', %s, %s)""",
                 (f"{invoice['invoice_number']} is overdue. Outstanding balance: {money_text(invoice['total_amount'] - paid)}.",
                  invoice["invoice_id"], datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
     elif new_status == "Paid":
         db.execute(
             """UPDATE alerts SET is_read = 1 WHERE alert_type = 'OVERDUE_INVOICE' AND related_table = 'invoices'
-               AND related_id = ? AND is_read = 0""", (invoice["invoice_id"],))
+               AND related_id = %s AND is_read = 0""", (invoice["invoice_id"],))
 
 
 def refresh_invoice_status(db, invoice_id):
     """Recalculate one invoice. Returns its status."""
-    invoice = db.execute("SELECT * FROM invoices WHERE invoice_id = ?", (invoice_id,)).fetchone()
+    invoice = db.execute("SELECT * FROM invoices WHERE invoice_id = %s", (invoice_id,)).fetchone()
     if invoice is None:
         return None
     paid = invoice_paid(db, invoice_id)

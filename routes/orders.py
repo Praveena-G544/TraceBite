@@ -53,8 +53,8 @@ def now():
 
 def order_flags(db, order):
     """What may still be changed on this order."""
-    batches = db.execute("SELECT COUNT(*) FROM production_batches WHERE order_id = ?", (order["order_id"],)).fetchone()[0]
-    invoice = db.execute("SELECT COUNT(*) FROM invoices WHERE order_id = ?", (order["order_id"],)).fetchone()[0]
+    batches = db.execute("SELECT COUNT(*) FROM production_batches WHERE order_id = %s", (order["order_id"],)).fetchone()[0]
+    invoice = db.execute("SELECT COUNT(*) FROM invoices WHERE order_id = %s", (order["order_id"],)).fetchone()[0]
     items_editable = order["status"] in ("Pending", "Confirmed") and batches == 0
     return {
         "batches": batches,
@@ -71,12 +71,12 @@ def stock_verification_for_order(db, items):
     low_stock = db.execute(
         """SELECT material_id, material_name, quantity, min_stock_level, unit
            FROM raw_materials WHERE quantity < min_stock_level
-           ORDER BY material_name COLLATE NOCASE""").fetchall()
+           ORDER BY LOWER(material_name), material_name""").fetchall()
     checks = []
     for item in items:
         ref = db.execute(
             """SELECT batch_id, batch_code, planned_quantity FROM production_batches
-               WHERE LOWER(product_name) = LOWER(?) AND planned_quantity > 0
+               WHERE LOWER(product_name) = LOWER(%s) AND planned_quantity > 0
                  AND EXISTS (SELECT 1 FROM batch_materials bm WHERE bm.batch_id = production_batches.batch_id)
                ORDER BY batch_id DESC LIMIT 1""", (item["product_name"],)).fetchone()
         if not ref:
@@ -84,7 +84,7 @@ def stock_verification_for_order(db, items):
         mats = db.execute(
             """SELECT m.material_id, m.material_name, m.quantity AS stock, m.unit, bm.quantity_used
                FROM batch_materials bm JOIN raw_materials m ON m.material_id = bm.material_id
-               WHERE bm.batch_id = ? ORDER BY m.material_name COLLATE NOCASE""", (ref["batch_id"],)).fetchall()
+               WHERE bm.batch_id = %s ORDER BY LOWER(m.material_name), m.material_name""", (ref["batch_id"],)).fetchall()
         scale = item["quantity"] / ref["planned_quantity"]
         for m in mats:
             needed = round(m["quantity_used"] * scale, 2)
@@ -127,18 +127,18 @@ def parse_items(v, data):
 
 
 def save_items(tx, order_id, items):
-    tx.execute("DELETE FROM order_items WHERE order_id = ?", (order_id,))
+    tx.execute("DELETE FROM order_items WHERE order_id = %s", (order_id,))
     for item in items:
-        # line_total is calculated by SQLite itself so it always matches the table's CHECK rule
+        # line_total is calculated by PostgreSQL itself so it always matches the table's CHECK rule
         tx.execute(
             """INSERT INTO order_items (order_id, product_name, quantity, unit, unit_price, line_total)
-               VALUES (?, ?, ?, ?, ?, ROUND(? * ?, 2))""",
+               VALUES (%s, %s, %s, %s, %s, ROUND((%s::double precision * %s::double precision)::numeric, 2)::double precision)""",
             (order_id, item["product_name"], item["quantity"], item["unit"], item["unit_price"],
              item["quantity"], item["unit_price"]))
     tx.execute(
-        """UPDATE customer_orders SET updated_at = ?,
-                  total_amount = (SELECT COALESCE(SUM(line_total), 0) FROM order_items WHERE order_id = ?)
-           WHERE order_id = ?""", (now(), order_id, order_id))
+        """UPDATE customer_orders SET updated_at = %s,
+                  total_amount = (SELECT COALESCE(SUM(line_total), 0) FROM order_items WHERE order_id = %s)
+           WHERE order_id = %s""", (now(), order_id, order_id))
 
 
 # ---------------------------------------------------------------------
@@ -156,23 +156,23 @@ def order_list():
 
     where, params = [], []
     if g.user["role"] == "salesman":
-        where.append("o.created_by = ?")
+        where.append("o.created_by = %s")
         params.append(g.user["user_id"])
     if q:
         like = f"%{q.lower()}%"
-        where.append("(LOWER(o.order_number) LIKE ? OR LOWER(c.customer_name) LIKE ?)")
+        where.append("(LOWER(o.order_number) LIKE %s OR LOWER(c.customer_name) LIKE %s)")
         params += [like, like]
     if status in config.ORDER_STATUSES:
-        where.append("o.status = ?")
+        where.append("o.status = %s")
         params.append(status)
     if customer.isdigit():
-        where.append("o.customer_id = ?")
+        where.append("o.customer_id = %s")
         params.append(int(customer))
     if date_from:
-        where.append("o.order_date >= ?")
+        where.append("o.order_date >= %s")
         params.append(date_from)
     if date_to:
-        where.append("o.order_date <= ?")
+        where.append("o.order_date <= %s")
         params.append(date_to)
 
     rows = db.execute(
@@ -186,7 +186,7 @@ def order_list():
     orders = []
     for row in rows:
         order = dict(row)
-        lines = db.execute("SELECT product_name, quantity FROM order_items WHERE order_id = ? ORDER BY item_id",
+        lines = db.execute("SELECT product_name, quantity FROM order_items WHERE order_id = %s ORDER BY item_id",
                            (row["order_id"],)).fetchall()
         order["products"] = ", ".join(f"{l['product_name']} × {fmt_qty(l['quantity'])}" for l in lines)
         order["editable"] = order_flags(db, row)["header_editable"]
@@ -194,7 +194,7 @@ def order_list():
 
     return render_template(
         "orders.html", orders=orders,
-        customers=db.execute("SELECT customer_id, customer_name FROM customers ORDER BY customer_name COLLATE NOCASE").fetchall(),
+        customers=db.execute("SELECT customer_id, customer_name FROM customers ORDER BY LOWER(customer_name), customer_name").fetchall(),
         catalog=product_catalog(db),
         filters={"q": q, "status": status, "customer": customer, "from": date_from, "to": date_to})
 
@@ -215,7 +215,7 @@ def order_detail(order_id):
         """SELECT o.*, o.order_id AS id, c.customer_name, c.contact_number, u.full_name AS submitted_by
            FROM customer_orders o JOIN customers c ON c.customer_id = o.customer_id
            LEFT JOIN users u ON u.user_id = o.created_by
-           WHERE o.order_id = ?""", (order_id,)).fetchone()
+           WHERE o.order_id = %s""", (order_id,)).fetchone()
     if order is None:
         abort(404, "That order does not exist.")
     if g.user["role"] == "salesman" and order["created_by"] != g.user["user_id"]:
@@ -224,14 +224,14 @@ def order_detail(order_id):
     items = order_item_progress(db, order_id)
     batches = db.execute(
         """SELECT batch_id, batch_code, product_name, planned_quantity, actual_quantity, status, quality_status,
-                  start_date, completion_date FROM production_batches WHERE order_id = ? ORDER BY batch_id""",
+                  start_date, completion_date FROM production_batches WHERE order_id = %s ORDER BY batch_id""",
         (order_id,)).fetchall()
     invoice = db.execute(
         """SELECT i.*, COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.invoice_id), 0) AS paid
-           FROM invoices i WHERE i.order_id = ?""", (order_id,)).fetchone()
+           FROM invoices i WHERE i.order_id = %s""", (order_id,)).fetchone()
     dispatches = db.execute(
         """SELECT d.*, b.batch_code FROM dispatches d JOIN production_batches b ON b.batch_id = d.batch_id
-           WHERE d.order_id = ? ORDER BY d.dispatch_date, d.dispatch_id""", (order_id,)).fetchall()
+           WHERE d.order_id = %s ORDER BY d.dispatch_date, d.dispatch_id""", (order_id,)).fetchall()
 
     record = dict(order)
     record["items"] = [dict(i) for i in items]
@@ -242,7 +242,7 @@ def order_detail(order_id):
     return render_template(
         "order_detail.html", order=record, items=items, batches=batches, invoice=invoice, dispatches=dispatches,
         flags=flags, stock_check=stock_check,
-        customers=db.execute("SELECT customer_id, customer_name FROM customers ORDER BY customer_name COLLATE NOCASE").fetchall(),
+        customers=db.execute("SELECT customer_id, customer_name FROM customers ORDER BY LOWER(customer_name), customer_name").fetchall(),
         catalog=product_catalog(db),
         orders=orders_for_batches(db) if can_batch else [],
         order_items=order_items_json(db) if can_batch else {})     # for the "New batch" pop-up
@@ -278,12 +278,12 @@ def create_order():
         cur = tx.execute(
             """INSERT INTO customer_orders (order_number, customer_id, order_date, required_delivery_date,
                                             status, notes, created_by)
-               VALUES (?, ?, ?, ?, 'Pending', ?, ?)""",
+               VALUES (%s, %s, %s, %s, 'Pending', %s, %s)""",
             (number, header["customer_id"], header["order_date"], header["required_delivery_date"],
              header["notes"], g.user["user_id"] if g.get("user") else None))
         order_id = cur.lastrowid
         save_items(tx, order_id, items)
-        total = tx.execute("SELECT total_amount FROM customer_orders WHERE order_id = ?", (order_id,)).fetchone()[0]
+        total = tx.execute("SELECT total_amount FROM customer_orders WHERE order_id = %s", (order_id,)).fetchone()[0]
         log_action("CREATE", "customer_orders", order_id,
                    f"Created {number} with {len(items)} product line(s), total {total:,.2f}", db=tx)
     return api_success(f"Order {number} was created.", 201, id=order_id, redirect=f"/orders/{order_id}")
@@ -293,7 +293,7 @@ def create_order():
 @role_required(*WRITE_ROLES)
 def update_order(order_id):
     db = get_db()
-    old = db.execute("SELECT * FROM customer_orders WHERE order_id = ?", (order_id,)).fetchone()
+    old = db.execute("SELECT * FROM customer_orders WHERE order_id = %s", (order_id,)).fetchone()
     if old is None:
         return api_error("That order does not exist.", 404)
     if g.user["role"] == "salesman":
@@ -316,8 +316,8 @@ def update_order(order_id):
         return api_error(v.message(), 422, v.errors)
     with transaction() as tx:
         tx.execute(
-            """UPDATE customer_orders SET customer_id = ?, order_date = ?, required_delivery_date = ?,
-                      notes = ?, updated_at = ? WHERE order_id = ?""",
+            """UPDATE customer_orders SET customer_id = %s, order_date = %s, required_delivery_date = %s,
+                      notes = %s, updated_at = %s WHERE order_id = %s""",
             (header["customer_id"], header["order_date"], header["required_delivery_date"], header["notes"],
              now(), order_id))
         if items is not None:
@@ -332,7 +332,7 @@ def update_order(order_id):
 @role_required(*VERIFY_ROLES)
 def change_status(order_id):
     db = get_db()
-    order = db.execute("SELECT * FROM customer_orders WHERE order_id = ?", (order_id,)).fetchone()
+    order = db.execute("SELECT * FROM customer_orders WHERE order_id = %s", (order_id,)).fetchone()
     if order is None:
         return api_error("That order does not exist.", 404)
     v = Validator(get_payload())
@@ -345,16 +345,16 @@ def change_status(order_id):
                 ("In Production", "Completed", "Dispatched") else "")
         return api_error(f"An order that is {order['status']} cannot be changed to {new_status} by hand. {hint}".strip(), 409)
     if new_status == "Cancelled":
-        busy = db.execute("SELECT COUNT(*) FROM production_batches WHERE order_id = ? AND status IN ('In Progress','Completed')",
+        busy = db.execute("SELECT COUNT(*) FROM production_batches WHERE order_id = %s AND status IN ('In Progress','Completed')",
                           (order_id,)).fetchone()[0]
-        shipped = db.execute("SELECT COUNT(*) FROM dispatches WHERE order_id = ?", (order_id,)).fetchone()[0]
+        shipped = db.execute("SELECT COUNT(*) FROM dispatches WHERE order_id = %s", (order_id,)).fetchone()[0]
         paid = db.execute("""SELECT COUNT(*) FROM payments p JOIN invoices i ON i.invoice_id = p.invoice_id
-                             WHERE i.order_id = ?""", (order_id,)).fetchone()[0]
+                             WHERE i.order_id = %s""", (order_id,)).fetchone()[0]
         if busy or shipped or paid:
             return api_error("This order cannot be cancelled because production has started, goods were "
                              "dispatched or a payment was recorded.", 409)
     with transaction() as tx:
-        tx.execute("UPDATE customer_orders SET status = ?, updated_at = ? WHERE order_id = ?", (new_status, now(), order_id))
+        tx.execute("UPDATE customer_orders SET status = %s, updated_at = %s WHERE order_id = %s", (new_status, now(), order_id))
         log_action("STATUS_CHANGE", "customer_orders", order_id,
                    f"{order['order_number']} changed from {order['status']} to {new_status}", db=tx)
     return api_success(f"Order {order['order_number']} is now {new_status}.")

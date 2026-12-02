@@ -46,7 +46,7 @@ def post_stock_movement(db, material_id, change, txn_type, *, supplier_id=None,
     history row and the audit log are saved together or not at all.
     """
     material = db.execute(
-        "SELECT material_name, quantity, unit FROM raw_materials WHERE material_id = ?",
+        "SELECT material_name, quantity, unit FROM raw_materials WHERE material_id = %s",
         (material_id,)).fetchone()
     if material is None:
         raise StockError("The selected material does not exist.")
@@ -60,12 +60,12 @@ def post_stock_movement(db, material_id, change, txn_type, *, supplier_id=None,
             f"in stock, but {fmt_qty(abs(change))} {material['unit']} was requested.")
 
     user = g.get("user")
-    db.execute("UPDATE raw_materials SET quantity = ? WHERE material_id = ?", (new_quantity, material_id))
+    db.execute("UPDATE raw_materials SET quantity = %s WHERE material_id = %s", (new_quantity, material_id))
     db.execute(
         """INSERT INTO material_transactions
              (material_id, transaction_type, quantity_change, balance_after, transaction_date,
               supplier_id, batch_id, reference_note, performed_by)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
         (material_id, txn_type, round(change, 4), new_quantity, when or now_stamp(),
          supplier_id, batch_id, note, user["user_id"] if user else None))
     check_low_stock(db, material_id)
@@ -75,19 +75,19 @@ def post_stock_movement(db, material_id, change, txn_type, *, supplier_id=None,
 def check_low_stock(db, material_id):
     """Create an unread LOW_STOCK alert when stock < minimum; clear it when stock recovers."""
     m = db.execute(
-        "SELECT material_name, quantity, unit, min_stock_level FROM raw_materials WHERE material_id = ?",
+        "SELECT material_name, quantity, unit, min_stock_level FROM raw_materials WHERE material_id = %s",
         (material_id,)).fetchone()
     if m is None:
         return
     if m["min_stock_level"] > 0 and m["quantity"] < m["min_stock_level"]:
         already = db.execute(
             """SELECT 1 FROM alerts WHERE alert_type = 'LOW_STOCK' AND related_table = 'raw_materials'
-               AND related_id = ? AND is_read = 0""", (material_id,)).fetchone()
+               AND related_id = %s AND is_read = 0""", (material_id,)).fetchone()
         if not already:
             severity = "Critical" if m["quantity"] <= 0 else "Warning"
             db.execute(
                 """INSERT INTO alerts (alert_type, severity, message, related_table, related_id, created_at)
-                   VALUES ('LOW_STOCK', ?, ?, 'raw_materials', ?, ?)""",
+                   VALUES ('LOW_STOCK', %s, %s, 'raw_materials', %s, %s)""",
                 (severity,
                  f"{m['material_name']} is below minimum stock ({fmt_qty(m['quantity'])} {m['unit']} left, "
                  f"minimum {fmt_qty(m['min_stock_level'])} {m['unit']}).",
@@ -95,4 +95,4 @@ def check_low_stock(db, material_id):
     else:
         db.execute(
             """UPDATE alerts SET is_read = 1 WHERE alert_type = 'LOW_STOCK'
-               AND related_table = 'raw_materials' AND related_id = ? AND is_read = 0""", (material_id,))
+               AND related_table = 'raw_materials' AND related_id = %s AND is_read = 0""", (material_id,))

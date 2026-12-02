@@ -14,12 +14,12 @@ Uses a temporary database copy - your real tracebite.db is never touched.
 """
 
 import re
-import sqlite3
 import sys
-import tempfile
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
+
+import psycopg
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -158,7 +158,9 @@ class WorkflowTest(unittest.TestCase):
         # and the same journey is available from the material side (recall check)
         self.assertIn("Workflow Cafe", accountant.page(f"/reports/trace/material/{flour}"))
         # the whole database is consistent after the workflow
-        failures = [name for name, passed, _, _ in verify_database.run_checks(sqlite3.connect(_common.DB_PATH)) if not passed]
+        conn = _common.get_test_conn()
+        failures = [name for name, passed, _, _ in verify_database.run_checks(conn) if not passed]
+        conn.close()
         self.assertEqual(failures, [])
 
     @staticmethod
@@ -176,14 +178,12 @@ class ManualSqlTests(unittest.TestCase):
         cls.operator = Client("productionsupervisor@tracebite.com", "productionsupervisor123")
 
     def sql(self, statement, params=()):
-        conn = sqlite3.connect(_common.DB_PATH)
-        conn.execute("PRAGMA foreign_keys = ON")
+        conn = _common.get_test_conn()
         try:
             cur = conn.execute(statement, params)
-            conn.commit()
             return cur
         finally:
-            conn.close()                         # always release the file, even when the statement is refused
+            conn.close()
 
     def test_insert_update_delete_select_round_trip(self):
         # INSERT by hand -> visible on the website (list, search and detail page)
@@ -225,22 +225,20 @@ class ManualSqlTests(unittest.TestCase):
                           "DELETE FROM customers WHERE customer_id = 1",
                           "INSERT INTO payments (invoice_id, payment_date, amount, payment_method) VALUES (999, '2026-01-01', 5, 'Cash')",
                           "INSERT INTO production_batches (batch_code, order_id, product_name, planned_quantity, status) VALUES ('B-X', 1, 'X', 5, 'Flying')"):
-            with self.assertRaises(sqlite3.IntegrityError, msg=statement):
+            with self.assertRaises(psycopg.IntegrityError, msg=statement):
                 self.sql(statement)
 
     def test_health_check_notices_a_hand_edited_stock_level(self):
         sid = self.owner.api("POST", "/api/suppliers", {"supplier_name": "Health Check Supplier", "contact_number": "9000000055"})[1]["id"]
         mid = self.operator.api("POST", "/api/inventory", {"material_name": "Health Check Rice", "category": "Dry", "unit": "kg", "supplier_id": sid,
                                 "unit_cost": 5, "min_stock_level": 1, "opening_quantity": 10})[1]["id"]
-        conn = sqlite3.connect(_common.DB_PATH)
+        conn = _common.get_test_conn()
         failing = lambda: [n for n, passed, _, _ in verify_database.run_checks(conn) if not passed]
         self.assertEqual(failing(), [])
-        conn.execute("UPDATE raw_materials SET quantity = quantity + 5 WHERE material_id = ?", (mid,))      # stock changed, history not
-        conn.commit()
+        conn.execute("UPDATE raw_materials SET quantity = quantity + 5 WHERE material_id = %s", (mid,))      # stock changed, history not
         self.assertEqual(failing(), ["Stock equals the sum of its stock movements"])
         conn.execute("INSERT INTO material_transactions (material_id, transaction_type, quantity_change, balance_after, reference_note) "
-                     "VALUES (?, 'ADJUSTMENT', 5, 15, 'Fixed by hand')", (mid,))                              # now the history agrees again
-        conn.commit()
+                     "VALUES (%s, 'ADJUSTMENT', 5, 15, 'Fixed by hand')", (mid,))                              # now the history agrees again
         self.assertEqual(failing(), [])
         conn.close()
         self.assertIn("Fixed by hand", self.operator.page(f"/inventory/{mid}"))
@@ -269,14 +267,17 @@ class SqlExamplesTests(unittest.TestCase):
             if not line.strip() and not buffer:
                 continue
             buffer += line + "\n"
-            if sqlite3.complete_statement(buffer):
+            if line.rstrip().endswith(";"):
                 result.append((buffer.strip(), expect_error))
                 buffer, expect_error = "", False
         return result
 
     def test_all_examples_run_on_a_fresh_demo_database(self):
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-            conn = sqlite3.connect(Path(tmp) / "examples.db", isolation_level=None)
+        examples_db = f"{_common.TEST_DB_NAME}_examples"
+        _common.dbmod._ensure_database_exists(examples_db)
+        conn = _common.dbmod.get_connection(examples_db)
+        try:
+            conn.executescript("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;")
             conn.executescript((ROOT / "database" / "schema.sql").read_text(encoding="utf-8"))
             conn.executescript((ROOT / "database" / "seed.sql").read_text(encoding="utf-8"))
             statements = self.statements()
@@ -285,10 +286,12 @@ class SqlExamplesTests(unittest.TestCase):
             returned = []                                              # (statement, rows) of every statement that ran
             for sql, expect_error in statements:
                 if expect_error:
-                    with self.assertRaises(sqlite3.Error, msg=sql):
+                    with self.assertRaises(psycopg.Error, msg=sql):
                         conn.execute(sql)
                 else:
-                    returned.append((sql, conn.execute(sql).fetchall()))
+                    cur = conn.execute(sql)
+                    rows = cur.fetchall() if cur.description is not None else []
+                    returned.append((sql, rows))
             rows_of = lambda start: next(rows for sql, rows in returned if sql.startswith(start))
             # spot-check a few results so the examples are not just "running", but right
             self.assertEqual(len(rows_of("SELECT customer_id, customer_name")), 5)                                         # A1
@@ -297,9 +300,10 @@ class SqlExamplesTests(unittest.TestCase):
             self.assertEqual(rows_of("SELECT m.material_name, m.quantity, SUM(t.quantity_change) AS history"), [])         # B5: consistent
             self.assertEqual(rows_of("SELECT * FROM v_order_overview")[0][0][:4], "ORD-")                                  # E4
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM customers WHERE customer_name LIKE 'Sample%'").fetchone()[0], 0)   # cleaned up
-            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+            self.assertEqual(conn.execute("SELECT conname FROM pg_constraint WHERE NOT convalidated").fetchall(), [])
             # (a database built straight from the .sql files still has placeholder passwords - the app hashes them on first start)
             self.assertEqual([n for n, ok, _, _ in verify_database.run_checks(conn) if not ok and "hashed password" not in n], [])
+        finally:
             conn.close()
 
 
@@ -359,11 +363,12 @@ class ZIntegrityTests(unittest.TestCase):
     """Runs last: after every test above (hundreds of records created, edited, deleted) the data must still be consistent."""
 
     def test_database_passes_all_health_checks(self):
-        conn = sqlite3.connect(_common.DB_PATH)
+        conn = _common.get_test_conn()
         failures = [(name, [tuple(r) for r in bad[:3]]) for name, ok, bad, _ in verify_database.run_checks(conn) if not ok]
+        unvalidated = conn.execute("SELECT conname FROM pg_constraint WHERE NOT convalidated").fetchall()
         conn.close()
         self.assertEqual(failures, [])
-        self.assertEqual(sqlite3.connect(_common.DB_PATH).execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        self.assertEqual(unvalidated, [])
 
 
 if __name__ == "__main__":

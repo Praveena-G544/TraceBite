@@ -4,12 +4,12 @@ TraceBite is a web application for a small food manufacturer. It follows the who
 
 **customer order → production batch → raw materials → supplier → quality inspection → invoice → dispatch → payment**
 
-and keeps every step connected in one SQLite database, so you can trace any order (or any raw material) from end to end and see who changed what in an audit log.
+and keeps every step connected in one PostgreSQL database, so you can trace any order (or any raw material) from end to end and see who changed what in an audit log.
 
-* **Back end:** Python + Flask, using Python's built-in `sqlite3` module (no ORM)
+* **Back end:** Python + Flask, using `psycopg` (`psycopg` 3) with raw parameterized SQL (no ORM) and `python-dotenv`
 * **Front end:** HTML, CSS, JavaScript (own design system, light + dark theme), Chart.js for charts
-* **Database:** SQLite (`database/tracebite.db`) – no database server needed
-* The browser never touches SQLite directly: JavaScript only calls Flask routes, and Flask reads/writes the database.
+* **Database:** PostgreSQL (`tracebite`), manageable via **pgAdmin 4**
+* The browser never touches PostgreSQL directly: JavaScript only calls Flask routes, and Flask reads/writes the database.
 
 > TraceBite is an internal record-keeping and traceability tool. It is **not** a legally certified food-safety system.
 
@@ -21,6 +21,7 @@ and keeps every step connected in one SQLite database, so you can trace any orde
 |---|---|
 | Windows 10 / 11 | commands below are for Windows (PowerShell) |
 | Python **3.10 or newer** | from https://www.python.org/downloads/ |
+| PostgreSQL **14 or newer** + pgAdmin 4 | local PostgreSQL server running (tested on PostgreSQL 18) |
 | Visual Studio Code | from https://code.visualstudio.com/ |
 | A web browser | Chrome, Edge or Firefox |
 | Internet (optional) | only for the charts (see "Charts offline" below). Everything else works offline. |
@@ -59,13 +60,33 @@ pip install -r requirements.txt
 * When the environment is active, the prompt starts with `(venv)`. Activate it again (second line) every time you open a new terminal.
 * VS Code may ask *“We noticed a new environment… select it for the workspace?”* – click **Yes**.
 
+### Configure PostgreSQL environment variables (`.env`)
+
+Copy `.env.example` to `.env` in the project root (never commit `.env` to Git; it is listed in `.gitignore`):
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Edit `.env` and fill in your local PostgreSQL connection settings:
+
+```env
+PGHOST=localhost
+PGPORT=5432
+PGUSER=postgres
+PGPASSWORD=your_postgres_password
+PGDATABASE=tracebite
+PGTESTDATABASE=tracebite_test
+TRACEBITE_SECRET_KEY=
+```
+
 ## 5. Start the application
 
 ```powershell
 python app.py
 ```
 
-You will see something like `Created tracebite.db with demo data.` followed by `Running on http://127.0.0.1:5000`.
+You will see something like `Initialized PostgreSQL database 'tracebite' with demo data.` (or `PostgreSQL database 'tracebite' already exists - data left untouched.`) followed by `Running on http://127.0.0.1:5000`.
 
 Open **http://127.0.0.1:5000** in your browser. Stop the server with `Ctrl + C` in the terminal.
 
@@ -83,17 +104,18 @@ Open **http://127.0.0.1:5000** in your browser. Stop the server with `Ctrl + C` 
 
 ## 6. How the database is created
 
-* On the **first run**, `app.py` creates `database/tracebite.db`, runs `database/schema.sql` (tables) and `database/seed.sql` (demonstration data) and hashes the demo passwords.
-* On every later start the file already exists, so **nothing is overwritten**. Your data stays.
+* On the **first run**, `app.py` ensures the PostgreSQL database (`PGDATABASE`, default `tracebite`) exists, runs `database/schema.sql` (tables, constraints, indexes) and `database/seed.sql` (demonstration data), and hashes the demo passwords.
+* On every later start the tables already contain data, so **nothing is overwritten**. Your data stays.
 * All demonstration rows are marked `is_demo = 1` and have names like “Fresh Mart Supermarkets”, `BATCH-2026-001`, … They are linked correctly so the trace works from the first minute.
 
 Useful commands (run in the terminal, with the environment active):
 
 ```powershell
-python database\db.py            # create the database if missing (never overwrites)
-python database\db.py --backup   # save a timestamped copy in database\backups\
+python database\db.py            # create the database/tables if missing (never overwrites)
+python database\db.py --backup   # dump a timestamped .sql backup into database\backups\ (via pg_dump)
 python database\db.py --reset    # DELETE everything and reload the demo data (asks you to type YES, makes a backup first)
 python database\verify_database.py   # read-only health check of the data
+python database\migrate_from_sqlite.py  # import existing records from legacy database/tracebite.db into PostgreSQL
 ```
 
 To start with an **empty** system for real use, delete the demo rows from the website/SQL, or edit `database/seed.sql` before the first run.
@@ -121,46 +143,41 @@ Light/dark theme: the moon/sun button in the top bar (your choice is remembered)
 The charts load Chart.js from the internet (jsDelivr). To work offline, save
 https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js as `static/js/vendor/chart.umd.min.js` – TraceBite uses that copy automatically when the internet copy cannot be loaded.
 
-## 8. Managing the database by hand in VS Code (SQLite extension)
+## 8. Managing the database in pgAdmin
 
-You can open the same database file in VS Code, run SQL, and see the result on the website.
+You can browse and query the same PostgreSQL database (`tracebite`) in **pgAdmin 4**, run SQL, and see the result on the website.
 
-### 8.1 Install an extension (once)
+### 8.1 Connect to your local PostgreSQL server
 
-1. Click the **Extensions** icon (four squares) in the left bar of VS Code.
-2. Search for **SQLite** (publisher *alexcvzz*) and click **Install**.
-   (Other good choices: *SQLite Viewer* by qwtel to browse tables read-only, or *SQLTools* + *SQLTools SQLite driver*.)
+1. Open **pgAdmin 4**.
+2. In the left **Browser** panel, expand **Servers → PostgreSQL 18** (enter your PostgreSQL password if prompted).
+3. Expand **Databases → `tracebite` → Schemas → `public` → Tables**.
 
-### 8.2 Open `tracebite.db`
+### 8.2 Browse tables
 
-1. Press **Ctrl + Shift + P** → type **SQLite: Open Database** → pick `database/tracebite.db`.
-2. A panel **SQLITE EXPLORER** appears in the Explorer sidebar. Expand the database to see the tables. Right-click a table → **Show Table** to browse its rows.
+1. Right-click any table (e.g. `customer_orders`, `raw_materials`, `audit_logs`) → **View/Edit Data → All Rows**.
 
 ### 8.3 Run SQL
 
-1. **Ctrl + Shift + P** → **SQLite: New Query**. Type or paste a statement. Open `database/sql_examples.sql` for ready-made examples.
-2. Right-click in the editor → **Run Query** (or use **SQLite: Run Query** in the command palette).
-3. SELECT shows a result table. INSERT / UPDATE / DELETE / CREATE / ALTER change the file.
+1. Click **`tracebite`** in the Browser panel, then open **Tools → Query Tool**.
+2. Type or paste a statement (or open `database/sql_examples.sql` for ready-made examples) and click **Execute / Refresh (F5)**.
+3. `SELECT` shows a result table. `INSERT` / `UPDATE` / `DELETE` / `CREATE` / `ALTER` modify the PostgreSQL database directly.
 
 ### 8.4 See the change on the website
 
-The website reads the database on every page load. After a manual change just **refresh the page (F5)**. No restart is needed.
+The website reads the PostgreSQL database on every page load. After a manual change just **refresh the browser page (F5)**. No restart is needed.
 
 ### 8.5 Safety tips
 
-* **Turn foreign keys on in every editing session.** SQLite starts every connection with them off. Run this first:
-  `PRAGMA foreign_keys = ON;`
-  Then the database refuses deletes/inserts that would break links (e.g. deleting a customer who has orders).
-* Change **stock, production, invoices and payments from the website**, not by hand. The website also writes the stock history and the audit log. If you must change `raw_materials.quantity` by hand, add the matching row to `material_transactions` (see example B4).
+* **Foreign keys are always enforced** by PostgreSQL on every connection. Deletes or inserts that break relationships (e.g. deleting a customer who has orders) are refused automatically.
+* Change **stock, production, invoices and payments from the website**, not by hand. The website also writes the stock history and the audit log. If you must change `raw_materials.quantity` by hand, add the matching row to `material_transactions` (see example B4 in `database/sql_examples.sql`).
 * After manual edits run `python database\verify_database.py`. It lists inconsistent records and how to fix them.
 * Make a backup first: `python database\db.py --backup`.
-* If you see *“database is locked”*, finish or close the query in VS Code and retry. (The web app waits up to 10 seconds.)
-* Close the database in the SQLite explorer before restoring a backup.
 
 ### 8.6 Back up and restore
 
-* **Backup:** Settings → *Back up now* (owner), or `python database\db.py --backup`. Files go to `database\backups\tracebite_YYYYMMDD_HHMMSS.db`. You can also copy `tracebite.db` while the server is stopped.
-* **Restore:** stop the server (`Ctrl + C`), copy a backup over `database\tracebite.db`, start again.
+* **Backup:** Settings → *Back up now* (owner), or `python database\db.py --backup`. SQL dumps go to `database\backups\tracebite_YYYYMMDD_HHMMSS.sql`.
+* **Restore:** stop the server (`Ctrl + C`), run the backup `.sql` file in pgAdmin Query Tool or via `psql -h localhost -U postgres -d tracebite -f database\backups\tracebite_YYYYMMDD_HHMMSS.sql`, then start `python app.py` again.
 
 ## 9. Automated tests
 
@@ -168,18 +185,20 @@ The website reads the database on every page load. After a manual change just **
 python -m unittest discover -s tests -t .
 ```
 
-125 tests should end with `OK`. They use a temporary copy of the database, never your `tracebite.db`. They include the 16-step workflow from the project brief, manual-SQL round trips, every example in `sql_examples.sql`, a crawl of every link on every page, role-based access matrix checks across all 5 roles, and a final integrity check. A manual checklist is in `docs/TESTING_CHECKLIST.md`.
+The test suite runs against a dedicated PostgreSQL test database (`PGTESTDATABASE`, default `tracebite_test`), so your live `tracebite` database is never touched. It covers the 16-step workflow from the project brief, manual-SQL round trips, every example in `database/sql_examples.sql`, a crawl of every link on every page, role-based access matrix checks across all 5 roles, and a final integrity check. A manual checklist is in `docs/TESTING_CHECKLIST.md`.
 
 ## 10. Project structure
 
 ```
 TraceBite/
-├── database/                 # everything about the SQLite database
+├── database/                 # everything about the PostgreSQL database & migration
 │   ├── __init__.py
 │   ├── db.py                     # connection, transactions, create / backup / reset
-│   ├── schema.sql                # all tables, constraints, indexes
+│   ├── migrate_from_sqlite.py    # exports SQLite data & imports into PostgreSQL
+│   ├── migrate_sqlite_data.sql   # SQL script to import existing records into PostgreSQL
+│   ├── schema.sql                # all tables, constraints, indexes (PostgreSQL)
 │   ├── seed.sql                  # demonstration data (loaded on the first run only)
-│   ├── sql_examples.sql          # SQL to copy into VS Code (SELECT / INSERT / UPDATE / DELETE / CREATE / ALTER)
+│   ├── sql_examples.sql          # SQL to run in pgAdmin (SELECT / INSERT / UPDATE / DELETE / CREATE / ALTER)
 │   └── verify_database.py        # read-only health check of the data
 ├── routes/                   # one file per module (the Flask 'back end')
 │   ├── __init__.py
@@ -272,18 +291,19 @@ TraceBite/
 │   ├── report_builders.py        # the 12 reports
 │   ├── traceability.py           # builds the order-to-audit trace
 │   └── validators.py             # input validation
-├── app.py                    # starts Flask, creates the database on first run
+├── app.py                    # starts Flask, initializes tables on first run
 ├── config.py                 # settings + shared lists (statuses, menu)
-└── requirements.txt          # Python packages to install (Flask)
+├── .env.example              # template for PostgreSQL & Flask environment variables
+└── requirements.txt          # Python packages (Flask, psycopg, python-dotenv)
 ```
 
-How a request flows: **browser → Flask route (`routes/…`) → validation (`utils/validators.py`) → SQL with `?` placeholders (`database/db.py`) → JSON or HTML back → page refreshes.** Multi-table changes run inside one `transaction()` so they are saved together or not at all.
+How a request flows: **browser → Flask route (`routes/…`) → validation (`utils/validators.py`) → parameterized PostgreSQL queries (`%s` placeholders via `database/db.py`) → JSON or HTML back → page refreshes.** Multi-table changes run inside one `transaction()` so they are saved together or not at all.
 
-Settings you can change with environment variables (PowerShell): `$env:TRACEBITE_PORT = "5001"`, `$env:TRACEBITE_SECRET_KEY = "a-long-random-text"`, `$env:TRACEBITE_DEBUG = "0"`.
+Settings you can change with environment variables (`.env` or PowerShell): `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGTESTDATABASE`, `TRACEBITE_PORT`, `TRACEBITE_SECRET_KEY`, `TRACEBITE_DEBUG`.
 
 ## 11. Database schema
 
-Dates are stored as text (`YYYY-MM-DD`, or `YYYY-MM-DD HH:MM:SS`). Every table has a primary key, `NOT NULL` where a value is required, `CHECK` rules (no negative quantities or amounts, valid statuses), `UNIQUE` where duplicates make no sense, foreign keys and indexes. Foreign keys are switched on for every connection (`PRAGMA foreign_keys = ON`).
+Dates are stored as ISO text (`YYYY-MM-DD`, or `YYYY-MM-DD HH:MM:SS`). Every table has an identity primary key (`GENERATED BY DEFAULT AS IDENTITY`, or `TEXT` for `settings`), `NOT NULL` where a value is required, `CHECK` rules (no negative quantities or amounts, valid statuses), `UNIQUE` where duplicates make no sense, foreign keys and indexes. PostgreSQL enforces foreign keys automatically on every connection.
 
 | # | Table | Purpose |
 |---|---|---|
@@ -354,16 +374,17 @@ audit_logs, alerts: refer to any record by table name + id (no foreign key, so h
 | `...Activate.ps1 cannot be loaded` | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, or use `venv\Scripts\activate.bat` in Command Prompt |
 | `ModuleNotFoundError: No module named 'flask'` | Activate the environment (`venv\Scripts\Activate.ps1`) and run `pip install -r requirements.txt` |
 | Port 5000 already in use | `$env:TRACEBITE_PORT = "5001"` then `python app.py`, and open http://127.0.0.1:5001 |
-| *database is locked* | Close/finish the open query in VS Code; stop other copies of the app |
+| PostgreSQL connection / auth error | Ensure the PostgreSQL Windows service is running and verify `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, and `PGDATABASE` in `.env` |
+| `libpq` / `psycopg` import error | Ensure PostgreSQL is installed (so `libpq.dll` is present in `C:\Program Files\PostgreSQL\<ver>\bin`) or set `PG_BIN_DIR` in `.env` |
 | Charts are empty | No internet: save Chart.js to `static/js/vendor/` (see “Charts offline”) |
 | Page shows old data | Press F5 – the page reads the database on each load |
-| Forgot the owner password | Stop the app and run `python database\db.py --reset` (deletes data; makes a backup), or edit users in a backup copy |
+| Forgot the owner password | Stop the app and run `python database\db.py --reset` (deletes data; makes a backup), or update the user in pgAdmin |
 | Want a clean start | `python database\db.py --reset` and type `YES` |
 
 ## 15. Known limitations
 
 * Demonstration passwords are public – change them. There is no e-mail password reset and no login lockout.
-* The development server (`python app.py`) is for one location/few users. SQLite allows one writer at a time. For internet use, put it behind a production web server with HTTPS and a real secret key.
+* The Flask development server (`python app.py`) is intended for local/small-team testing. For production internet use, run behind a production WSGI server with HTTPS and a strong `TRACEBITE_SECRET_KEY`.
 * Debug mode is on by default for learning (`TRACEBITE_DEBUG=0` turns it off). It listens only on 127.0.0.1.
 * One currency, one tax rate per invoice, one invoice per order, no partial invoicing.
 * Lists show all rows (only the audit log is paged). New rows created from SQL without a timestamp get the database default time in UTC.

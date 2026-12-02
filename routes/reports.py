@@ -82,12 +82,12 @@ def parse_range():
 # ---------------------------------------------------------------------
 def key_figures(db):
     yield_row = db.execute("SELECT COALESCE(SUM(actual_quantity), 0), COALESCE(SUM(planned_quantity), 0) FROM production_batches WHERE status = 'Completed'").fetchone()
-    quality = db.execute("SELECT COALESCE(SUM(result = 'Pass'), 0), COUNT(*) FROM quality_checks").fetchone()
+    quality = db.execute("SELECT COALESCE(SUM(CASE WHEN result = 'Pass' THEN 1 ELSE 0 END), 0), COUNT(*) FROM quality_checks").fetchone()
     delivery = db.execute(
-        """SELECT COALESCE(SUM(d.delivered_date <= o.required_delivery_date), 0), COUNT(*)
+        """SELECT COALESCE(SUM(CASE WHEN d.delivered_date <= o.required_delivery_date THEN 1 ELSE 0 END), 0), COUNT(*)
            FROM dispatches d JOIN customer_orders o ON o.order_id = d.order_id WHERE d.delivered_date IS NOT NULL""").fetchone()
     cycle = db.execute(
-        """SELECT AVG(julianday(x.last_delivery) - julianday(o.order_date)) FROM customer_orders o
+        """SELECT AVG((x.last_delivery::date - o.order_date::date)::double precision) FROM customer_orders o
            JOIN (SELECT order_id, MAX(delivered_date) AS last_delivery FROM dispatches
                  WHERE delivered_date IS NOT NULL GROUP BY order_id) x ON x.order_id = o.order_id
            WHERE o.status = 'Delivered'""").fetchone()[0]
@@ -110,7 +110,7 @@ def hub_charts(db):
     months = [r["month"] for r in db.execute(
         """SELECT month FROM (SELECT substr(order_date, 1, 7) AS month FROM customer_orders
                               UNION SELECT substr(invoice_date, 1, 7) FROM invoices
-                              UNION SELECT substr(payment_date, 1, 7) FROM payments) ORDER BY month DESC LIMIT 6""")][::-1]
+                              UNION SELECT substr(payment_date, 1, 7) FROM payments) AS months ORDER BY month DESC LIMIT 6""")][::-1]
     def per_month(sql):
         return {r[0]: r[1] for r in db.execute(sql)}
     orders = per_month("SELECT substr(order_date, 1, 7), COUNT(*) FROM customer_orders GROUP BY 1")
@@ -137,7 +137,7 @@ def hub():
         figures=key_figures(db) if can_finance else [], charts=hub_charts(db) if can_finance else {},
         orders=db.execute("SELECT o.order_id, o.order_number, c.customer_name FROM customer_orders o "
                           "JOIN customers c ON c.customer_id = o.customer_id ORDER BY o.order_id DESC").fetchall() if can_finance else [],
-        materials=db.execute("SELECT material_id, material_name FROM raw_materials ORDER BY material_name COLLATE NOCASE").fetchall(),
+        materials=db.execute("SELECT material_id, material_name FROM raw_materials ORDER BY LOWER(material_name), material_name").fetchall(),
         can_finance=can_finance)
 
 
@@ -155,19 +155,19 @@ def trace_search():
     finance = g.user["role"] in FINANCE_ROLES
 
     def first(sql):
-        row = db.execute(sql, (q,) * sql.count("?")).fetchone()        # the same text is used for every ? in the query
+        row = db.execute(sql, (q,) * sql.count("%s")).fetchone()       # the same text is used for every %s in the query
         return row[0] if row else None
 
-    order_id = (first("SELECT order_id FROM customer_orders WHERE LOWER(order_number) = LOWER(?)")
-                or first("SELECT order_id FROM production_batches WHERE LOWER(batch_code) = LOWER(?)")
-                or first("SELECT order_id FROM invoices WHERE LOWER(invoice_number) = LOWER(?)")
-                or first("SELECT order_id FROM dispatches WHERE LOWER(dispatch_number) = LOWER(?) OR LOWER(COALESCE(tracking_number, '')) = LOWER(?)"))
+    order_id = (first("SELECT order_id FROM customer_orders WHERE LOWER(order_number) = LOWER(%s)")
+                or first("SELECT order_id FROM production_batches WHERE LOWER(batch_code) = LOWER(%s)")
+                or first("SELECT order_id FROM invoices WHERE LOWER(invoice_number) = LOWER(%s)")
+                or first("SELECT order_id FROM dispatches WHERE LOWER(dispatch_number) = LOWER(%s) OR LOWER(COALESCE(tracking_number, '')) = LOWER(%s)"))
     if order_id:
         if finance:
             return redirect(f"/reports/trace/{order_id}")
         flash("Only accountants and owners can open the full order trace.", "warning")
         return redirect("/reports")
-    like = db.execute("SELECT material_id FROM raw_materials WHERE LOWER(material_name) = LOWER(?) OR LOWER(material_name) LIKE LOWER(?) ORDER BY material_name LIMIT 1",
+    like = db.execute("SELECT material_id FROM raw_materials WHERE LOWER(material_name) = LOWER(%s) OR LOWER(material_name) LIKE LOWER(%s) ORDER BY material_name LIMIT 1",
                       (q, f"%{q}%")).fetchone()
     if like:
         return redirect(f"/reports/trace/material/{like[0]}")
@@ -213,22 +213,22 @@ def audit():
     where, params = [], []
     if q:
         like = f"%{q.lower()}%"
-        where.append("(LOWER(COALESCE(details, '')) LIKE ? OR LOWER(table_name) LIKE ?)")
+        where.append("(LOWER(COALESCE(details, '')) LIKE %s OR LOWER(table_name) LIKE %s)")
         params += [like, like]
     if actor:
-        where.append("actor = ?")
+        where.append("actor = %s")
         params.append(actor)
     if action in config.AUDIT_ACTIONS:
-        where.append("action = ?")
+        where.append("action = %s")
         params.append(action)
     if table:
-        where.append("table_name = ?")
+        where.append("table_name = %s")
         params.append(table)
     if date_from:
-        where.append("substr(log_time, 1, 10) >= ?")
+        where.append("substr(log_time, 1, 10) >= %s")
         params.append(date_from)
     if date_to:
-        where.append("substr(log_time, 1, 10) <= ?")
+        where.append("substr(log_time, 1, 10) <= %s")
         params.append(date_to)
     clause = ("WHERE " + " AND ".join(where)) if where else ""
 
@@ -247,11 +247,11 @@ def audit():
     page = min(page, pages)
     rows = rows_to_dicts(db.execute(
         f"""SELECT log_id, log_time, actor, action, table_name, record_id, details FROM audit_logs {clause}
-            ORDER BY log_time DESC, log_id DESC LIMIT ? OFFSET ?""", params + [PAGE_SIZE, (page - 1) * PAGE_SIZE]))
+            ORDER BY log_time DESC, log_id DESC LIMIT %s OFFSET %s""", params + [PAGE_SIZE, (page - 1) * PAGE_SIZE]))
     alive = {}                                   # (table, id column) -> ids that still exist (deleted records get no link)
     for key in {EXISTS_IN[r["table_name"]] for r in rows if r["table_name"] in EXISTS_IN and r["record_id"]}:
         ids = [r["record_id"] for r in rows if r["record_id"] and EXISTS_IN.get(r["table_name"]) == key]
-        marks = ",".join("?" * len(ids))
+        marks = ",".join(["%s"] * len(ids))
         alive[key] = {row[0] for row in db.execute(f"SELECT {key[1]} FROM {key[0]} WHERE {key[1]} IN ({marks})", ids)}
     for r in rows:
         template = RECORD_LINKS.get(r["table_name"])

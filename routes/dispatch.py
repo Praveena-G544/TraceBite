@@ -50,19 +50,19 @@ def limits(db, batch_id, exclude_dispatch_id=0):
     """How much of this batch can still be dispatched. None if the batch cannot be dispatched at all."""
     batch = db.execute(
         """SELECT b.*, o.status AS order_status, o.order_number FROM production_batches b
-           JOIN customer_orders o ON o.order_id = b.order_id WHERE b.batch_id = ?""", (batch_id,)).fetchone()
+           JOIN customer_orders o ON o.order_id = b.order_id WHERE b.batch_id = %s""", (batch_id,)).fetchone()
     if batch is None:
         return None
     sent = db.execute(
-        "SELECT COALESCE(SUM(quantity), 0) FROM dispatches WHERE batch_id = ? AND status <> 'Returned' AND dispatch_id <> ?",
+        "SELECT COALESCE(SUM(quantity), 0) FROM dispatches WHERE batch_id = %s AND status <> 'Returned' AND dispatch_id <> %s",
         (batch_id, exclude_dispatch_id)).fetchone()[0]
     available = round(batch["actual_quantity"] - sent, 4)
     item_left = None
     if batch["order_item_id"]:
-        ordered = db.execute("SELECT quantity FROM order_items WHERE item_id = ?", (batch["order_item_id"],)).fetchone()
+        ordered = db.execute("SELECT quantity FROM order_items WHERE item_id = %s", (batch["order_item_id"],)).fetchone()
         item_sent = db.execute(
             """SELECT COALESCE(SUM(d.quantity), 0) FROM dispatches d JOIN production_batches b ON b.batch_id = d.batch_id
-               WHERE b.order_item_id = ? AND d.status <> 'Returned' AND d.dispatch_id <> ?""",
+               WHERE b.order_item_id = %s AND d.status <> 'Returned' AND d.dispatch_id <> %s""",
             (batch["order_item_id"], exclude_dispatch_id)).fetchone()[0]
         if ordered:
             item_left = round(ordered["quantity"] - item_sent, 4)
@@ -105,16 +105,16 @@ def dispatch_list():
     where, params = [], []
     if q:
         like = f"%{q.lower()}%"
-        where.append("(LOWER(d.dispatch_number) LIKE ? OR LOWER(o.order_number) LIKE ? OR LOWER(c.customer_name) LIKE ? OR LOWER(COALESCE(d.tracking_number,'')) LIKE ? OR LOWER(COALESCE(d.transporter,'')) LIKE ?)")
+        where.append("(LOWER(d.dispatch_number) LIKE %s OR LOWER(o.order_number) LIKE %s OR LOWER(c.customer_name) LIKE %s OR LOWER(COALESCE(d.tracking_number,'')) LIKE %s OR LOWER(COALESCE(d.transporter,'')) LIKE %s)")
         params += [like] * 5
     if status in config.DISPATCH_STATUSES:
-        where.append("d.status = ?")
+        where.append("d.status = %s")
         params.append(status)
     if date_from:
-        where.append("d.dispatch_date >= ?")
+        where.append("d.dispatch_date >= %s")
         params.append(date_from)
     if date_to:
-        where.append("d.dispatch_date <= ?")
+        where.append("d.dispatch_date <= %s")
         params.append(date_to)
 
     rows = db.execute(
@@ -130,8 +130,10 @@ def dispatch_list():
         dispatches.append(item)
 
     summary = db.execute(
-        """SELECT COALESCE(SUM(status = 'Ready'), 0) AS ready, COALESCE(SUM(status IN ('Dispatched','In Transit')), 0) AS moving,
-                  COALESCE(SUM(status = 'Delivered'), 0) AS delivered, COALESCE(SUM(status = 'Returned'), 0) AS returned
+        """SELECT COALESCE(SUM(CASE WHEN status = 'Ready' THEN 1 ELSE 0 END), 0) AS ready,
+                  COALESCE(SUM(CASE WHEN status IN ('Dispatched','In Transit') THEN 1 ELSE 0 END), 0) AS moving,
+                  COALESCE(SUM(CASE WHEN status = 'Delivered' THEN 1 ELSE 0 END), 0) AS delivered,
+                  COALESCE(SUM(CASE WHEN status = 'Returned' THEN 1 ELSE 0 END), 0) AS returned
            FROM dispatches""").fetchone()
     batches = eligible_batches(db)
     return render_template("dispatch.html", dispatches=dispatches, summary=summary, batches=batches,
@@ -166,12 +168,12 @@ def create_dispatch():
         cur = tx.execute(
             """INSERT INTO dispatches (dispatch_number, order_id, batch_id, quantity, dispatch_date, transporter,
                                        tracking_number, status, notes, created_by)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 'Ready', ?, ?)""",
+               VALUES (%s, %s, %s, %s, %s, %s, %s, 'Ready', %s, %s)""",
             (number, order_id, batch_id, quantity, when, transporter, tracking, notes,
              g.user["user_id"] if g.get("user") else None))
         tx.execute(
             """INSERT INTO alerts (alert_type, severity, message, related_table, related_id, created_at)
-               VALUES ('DISPATCH', 'Info', ?, 'dispatches', ?, ?)""",
+               VALUES ('DISPATCH', 'Info', %s, 'dispatches', %s, %s)""",
             (f"{number} ({fmt_qty(quantity)} packs of {info['batch']['batch_code']}) is ready for pickup.", cur.lastrowid,
              datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
         log_action("CREATE", "dispatches", cur.lastrowid,
@@ -183,7 +185,7 @@ def create_dispatch():
 @role_required(*WRITE_ROLES)
 def update_dispatch(dispatch_id):
     db = get_db()
-    old = db.execute("SELECT * FROM dispatches WHERE dispatch_id = ?", (dispatch_id,)).fetchone()
+    old = db.execute("SELECT * FROM dispatches WHERE dispatch_id = %s", (dispatch_id,)).fetchone()
     if old is None:
         return api_error("That dispatch does not exist.", 404)
     if old["status"] == "Returned":
@@ -202,8 +204,8 @@ def update_dispatch(dispatch_id):
     values = {"quantity": quantity, "dispatch_date": when, "transporter": transporter, "tracking_number": tracking, "notes": notes}
     with transaction() as tx:
         tx.execute(
-            """UPDATE dispatches SET quantity = ?, dispatch_date = ?, transporter = ?, tracking_number = ?, notes = ?
-               WHERE dispatch_id = ?""", (quantity, when, transporter, tracking, notes, dispatch_id))
+            """UPDATE dispatches SET quantity = %s, dispatch_date = %s, transporter = %s, tracking_number = %s, notes = %s
+               WHERE dispatch_id = %s""", (quantity, when, transporter, tracking, notes, dispatch_id))
         log_action("UPDATE", "dispatches", dispatch_id,
                    f"Edited {old['dispatch_number']}: {describe_changes(old, values)}", db=tx)
     return api_success("Dispatch was saved.", id=dispatch_id)
@@ -213,7 +215,7 @@ def update_dispatch(dispatch_id):
 @role_required(*WRITE_ROLES)
 def change_status(dispatch_id):
     db = get_db()
-    old = db.execute("SELECT * FROM dispatches WHERE dispatch_id = ?", (dispatch_id,)).fetchone()
+    old = db.execute("SELECT * FROM dispatches WHERE dispatch_id = %s", (dispatch_id,)).fetchone()
     if old is None:
         return api_error("That dispatch does not exist.", 404)
     data = get_payload()
@@ -245,11 +247,11 @@ def change_status(dispatch_id):
 
     with transaction() as tx:
         tx.execute(
-            """UPDATE dispatches SET status = ?, dispatch_date = ?, transporter = ?, tracking_number = ?, delivered_date = ?
-               WHERE dispatch_id = ?""", (new_status, dispatch_date, transporter, tracking, delivered, dispatch_id))
+            """UPDATE dispatches SET status = %s, dispatch_date = %s, transporter = %s, tracking_number = %s, delivered_date = %s
+               WHERE dispatch_id = %s""", (new_status, dispatch_date, transporter, tracking, delivered, dispatch_id))
         if new_status != "Returned":
             tx.execute("UPDATE alerts SET is_read = 1 WHERE alert_type = 'DISPATCH' AND related_table = 'dispatches' "
-                       "AND related_id = ? AND is_read = 0", (dispatch_id,))
+                       "AND related_id = %s AND is_read = 0", (dispatch_id,))
         sync_order_status(tx, old["order_id"])
         log_action("STATUS_CHANGE", "dispatches", dispatch_id,
                    f"{old['dispatch_number']} changed from {old['status']} to {new_status}", db=tx)
@@ -260,15 +262,15 @@ def change_status(dispatch_id):
 @role_required(*WRITE_ROLES)
 def delete_dispatch(dispatch_id):
     db = get_db()
-    old = db.execute("SELECT * FROM dispatches WHERE dispatch_id = ?", (dispatch_id,)).fetchone()
+    old = db.execute("SELECT * FROM dispatches WHERE dispatch_id = %s", (dispatch_id,)).fetchone()
     if old is None:
         return api_error("That dispatch does not exist.", 404)
     if old["status"] != "Ready":
         return api_error(f"{old['dispatch_number']} has already left (status {old['status']}) and cannot be deleted. "
                          "Use Returned if the goods came back.", 409)
     with transaction() as tx:
-        tx.execute("DELETE FROM alerts WHERE related_table = 'dispatches' AND related_id = ?", (dispatch_id,))
-        tx.execute("DELETE FROM dispatches WHERE dispatch_id = ?", (dispatch_id,))
+        tx.execute("DELETE FROM alerts WHERE related_table = 'dispatches' AND related_id = %s", (dispatch_id,))
+        tx.execute("DELETE FROM dispatches WHERE dispatch_id = %s", (dispatch_id,))
         sync_order_status(tx, old["order_id"])
         log_action("DELETE", "dispatches", dispatch_id, f"Deleted ready dispatch {old['dispatch_number']}", db=tx)
     return api_success(f"Dispatch {old['dispatch_number']} was deleted.")

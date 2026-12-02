@@ -8,7 +8,6 @@ Uses a temporary database copy - your real tracebite.db is never touched.
 """
 
 import re
-import sqlite3
 import sys
 import unittest
 from pathlib import Path
@@ -274,9 +273,9 @@ class InventoryTests(Base):
 
     def test_manual_sql_change_shows_on_page(self):
         mid = self.material(self.supplier("Sql Supplier"), "Sql Item", opening_quantity="7")
-        conn = sqlite3.connect(_common.DB_PATH)
-        conn.execute("UPDATE raw_materials SET material_name='Sql Item (edited in VS Code)' WHERE material_id=?", (mid,))
-        conn.commit(); conn.close()
+        conn = _common.get_test_conn()
+        conn.execute("UPDATE raw_materials SET material_name='Sql Item (edited in VS Code)' WHERE material_id=%s", (mid,))
+        conn.close()
         self.assertIn("Sql Item (edited in VS Code)", self.operator.page("/inventory"))
 
 

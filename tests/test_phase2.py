@@ -7,7 +7,7 @@ Automated checks for Phase 2. Run from the project folder:
 Uses a temporary copy of the database, so your real tracebite.db is never touched.
 """
 
-import sqlite3
+import psycopg
 import sys
 import unittest
 from pathlib import Path
@@ -42,16 +42,18 @@ class Phase2Tests(unittest.TestCase):
 
     # -- database / startup
     def test_database_created_with_foreign_keys_on(self):
-        self.assertTrue(_common.DB_PATH.exists())
         with self.app.app_context():
-            self.assertEqual(dbmod.get_db().execute("PRAGMA foreign_keys").fetchone()[0], 1)
+            cnt = dbmod.get_db().execute(
+                "SELECT COUNT(*) FROM pg_constraint WHERE contype = 'f'"
+            ).fetchone()[0]
+            self.assertGreater(cnt, 0)
 
     def test_restart_does_not_overwrite_data(self):
-        c = sqlite3.connect(_common.DB_PATH)
+        c = _common.get_test_conn()
         c.execute("UPDATE customers SET contact_number='1111111111' WHERE customer_id=1")
-        c.commit(); c.close()
+        c.close()
         self.assertIn("untouched", dbmod.init_db())
-        c = sqlite3.connect(_common.DB_PATH)
+        c = _common.get_test_conn()
         self.assertEqual(c.execute("SELECT contact_number FROM customers WHERE customer_id=1").fetchone()[0], "1111111111")
         c.close()
 
@@ -61,7 +63,7 @@ class Phase2Tests(unittest.TestCase):
                 with dbmod.transaction() as db:
                     db.execute("INSERT INTO customers (customer_name, contact_number) VALUES ('Temp Co','9999999999')")
                     db.execute("INSERT INTO customers (customer_name, contact_number) VALUES ('Temp Co','9999999999')")  # duplicate
-            except sqlite3.IntegrityError:
+            except psycopg.IntegrityError:
                 pass
             self.assertIsNone(dbmod.query_one("SELECT 1 FROM customers WHERE customer_name='Temp Co'"))
 
@@ -124,7 +126,7 @@ class Phase2Tests(unittest.TestCase):
 
     def test_login_is_audited(self):
         self.login()
-        c = sqlite3.connect(_common.DB_PATH)
+        c = _common.get_test_conn()
         row = c.execute("SELECT actor FROM audit_logs WHERE action='LOGIN' ORDER BY log_id DESC").fetchone()
         c.close()
         self.assertEqual(row[0], "owner@tracebite.com")
@@ -139,13 +141,13 @@ class Phase2Tests(unittest.TestCase):
 
     def test_manual_sql_change_shows_on_website(self):
         self.login()
-        c = sqlite3.connect(_common.DB_PATH)
+        c = _common.get_test_conn()
         c.execute("UPDATE settings SET setting_value='7' WHERE setting_key='tax_rate_percent'")
-        c.commit(); c.close()
+        c.close()
         self.assertIn(b"tax_rate_percent</td><td>7<", self.client.get("/status").data)
-        c = sqlite3.connect(_common.DB_PATH)                     # put the demo value back for the other tests
+        c = _common.get_test_conn()                     # put the demo value back for the other tests
         c.execute("UPDATE settings SET setting_value='5' WHERE setting_key='tax_rate_percent'")
-        c.commit(); c.close()
+        c.close()
 
     def test_safe_next_url(self):
         self.assertEqual(safe_next_url("/orders"), "/orders")
@@ -172,9 +174,9 @@ class Phase2Tests(unittest.TestCase):
                 log_action("EXPLODE", "customers")
 
     def test_friendly_errors(self):
-        self.assertIn("already exists", friendly_db_error(sqlite3.IntegrityError("UNIQUE constraint failed: customers.customer_name")))
-        self.assertIn("linked", friendly_db_error(sqlite3.IntegrityError("FOREIGN KEY constraint failed")))
-        self.assertIn("allowed range", friendly_db_error(sqlite3.IntegrityError("CHECK constraint failed: quantity >= 0")))
+        self.assertIn("already exists", friendly_db_error(psycopg.errors.UniqueViolation("duplicate key value violates unique constraint")))
+        self.assertIn("linked", friendly_db_error(psycopg.errors.ForeignKeyViolation("violates foreign key constraint")))
+        self.assertIn("allowed range", friendly_db_error(psycopg.errors.CheckViolation("violates check constraint")))
 
     def test_validator(self):
         data = {"name": "  Fresh Mart ", "phone": "98765 00001", "email": "A@B.com", "qty": "12.5",

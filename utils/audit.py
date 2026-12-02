@@ -27,7 +27,7 @@ def log_action(action, table_name, record_id=None, details=None, db=None, system
     user = None if system else g.get("user")      # system=True: automatic change, not a person
     (db or get_db()).execute(
         """INSERT INTO audit_logs (log_time, user_id, actor, action, table_name, record_id, details)
-           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+           VALUES (%s, %s, %s, %s, %s, %s, %s)""",
         (
             datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             user["user_id"] if user else None,

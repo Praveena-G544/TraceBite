@@ -64,13 +64,13 @@ def decorate(row):
 def get_material(db, material_id):
     row = db.execute(
         """SELECT m.*, s.supplier_name FROM raw_materials m
-           LEFT JOIN suppliers s ON s.supplier_id = m.supplier_id WHERE m.material_id = ?""",
+           LEFT JOIN suppliers s ON s.supplier_id = m.supplier_id WHERE m.material_id = %s""",
         (material_id,)).fetchone()
     return decorate(row) if row else None
 
 
 def suppliers_for_forms(db):
-    return db.execute("SELECT supplier_id, supplier_name FROM suppliers ORDER BY supplier_name COLLATE NOCASE").fetchall()
+    return db.execute("SELECT supplier_id, supplier_name FROM suppliers ORDER BY LOWER(supplier_name), supplier_name").fetchall()
 
 
 def validate_details(db, data, material_id=None, creating=False):
@@ -87,7 +87,7 @@ def validate_details(db, data, material_id=None, creating=False):
     opening = v.number("opening_quantity", "Opening quantity", required=False, max_value=MAX_QTY) if creating else None
     if values["material_name"]:
         clash = db.execute(
-            "SELECT 1 FROM raw_materials WHERE LOWER(material_name) = LOWER(?) AND material_id <> ?",
+            "SELECT 1 FROM raw_materials WHERE LOWER(material_name) = LOWER(%s) AND material_id <> %s",
             (values["material_name"], material_id or 0)).fetchone()
         if clash:
             v.add_error("material_name", "A material with this name already exists.")
@@ -113,34 +113,34 @@ def inventory_list():
     where, params = [], []
     if q:
         like = f"%{q.lower()}%"
-        where.append("(LOWER(m.material_name) LIKE ? OR LOWER(m.category) LIKE ? OR LOWER(printf('M-%03d', m.material_id)) LIKE ?)")
+        where.append("(LOWER(m.material_name) LIKE %s OR LOWER(m.category) LIKE %s OR LOWER('M-' || LPAD(m.material_id::text, 3, '0')) LIKE %s)")
         params += [like, like, like]
     if category:
-        where.append("m.category = ?")
+        where.append("m.category = %s")
         params.append(category)
     if supplier.isdigit():
-        where.append("m.supplier_id = ?")
+        where.append("m.supplier_id = %s")
         params.append(int(supplier))
     if status == "low":
         where.append("m.quantity < m.min_stock_level")
     elif status == "ok":
         where.append("m.quantity >= m.min_stock_level")
     elif status == "expiring":
-        where.append("m.expiry_date IS NOT NULL AND m.expiry_date <= ?")
+        where.append("m.expiry_date IS NOT NULL AND m.expiry_date <= %s")
         params.append((date.today() + timedelta(days=EXPIRY_WARNING_DAYS)).strftime("%Y-%m-%d"))
 
     rows = db.execute(
         f"""SELECT m.*, s.supplier_name FROM raw_materials m
             LEFT JOIN suppliers s ON s.supplier_id = m.supplier_id
             {'WHERE ' + ' AND '.join(where) if where else ''}
-            ORDER BY m.material_name COLLATE NOCASE""", params).fetchall()
+            ORDER BY LOWER(m.material_name), m.material_name""", params).fetchall()
     materials = [decorate(r) for r in rows]
 
     summary = db.execute(
         """SELECT COUNT(*) AS total, COALESCE(SUM(quantity * unit_cost), 0) AS value,
-                  COALESCE(SUM(quantity < min_stock_level), 0) AS low FROM raw_materials""").fetchone()
+                  COALESCE(SUM(CASE WHEN quantity < min_stock_level THEN 1 ELSE 0 END), 0) AS low FROM raw_materials""").fetchone()
     expiring = db.execute(
-        "SELECT COUNT(*) FROM raw_materials WHERE expiry_date IS NOT NULL AND expiry_date <= ?",
+        "SELECT COUNT(*) FROM raw_materials WHERE expiry_date IS NOT NULL AND expiry_date <= %s",
         ((date.today() + timedelta(days=EXPIRY_WARNING_DAYS)).strftime("%Y-%m-%d"),)).fetchone()[0]
 
     movements = db.execute(
@@ -172,12 +172,12 @@ def inventory_detail(material_id):
            LEFT JOIN suppliers s ON s.supplier_id = t.supplier_id
            LEFT JOIN production_batches b ON b.batch_id = t.batch_id
            LEFT JOIN users u ON u.user_id = t.performed_by
-           WHERE t.material_id = ?
+           WHERE t.material_id = %s
            ORDER BY t.transaction_date DESC, t.transaction_id DESC LIMIT 300""", (material_id,)).fetchall()
     totals = db.execute(
         """SELECT COALESCE(SUM(CASE WHEN quantity_change > 0 THEN quantity_change END), 0) AS added,
                   COALESCE(-SUM(CASE WHEN quantity_change < 0 THEN quantity_change END), 0) AS removed
-           FROM material_transactions WHERE material_id = ?""", (material_id,)).fetchone()
+           FROM material_transactions WHERE material_id = %s""", (material_id,)).fetchone()
     return render_template("inventory_detail.html", m=material, history=history, totals=totals,
                            suppliers=suppliers_for_forms(db), categories=config.MATERIAL_CATEGORIES,
                            units=config.MATERIAL_UNITS)
@@ -198,7 +198,7 @@ def create_material():
             cur = tx.execute(
                 """INSERT INTO raw_materials (material_name, category, quantity, unit, min_stock_level,
                                               supplier_id, unit_cost, expiry_date)
-                   VALUES (?, ?, 0, ?, ?, ?, ?, ?)""",
+                   VALUES (%s, %s, 0, %s, %s, %s, %s, %s)""",
                 (values["material_name"], values["category"], values["unit"], values["min_stock_level"],
                  values["supplier_id"], values["unit_cost"], values["expiry_date"]))
             material_id = cur.lastrowid
@@ -219,7 +219,7 @@ def create_material():
 @role_required(*WRITE_ROLES)
 def update_material(material_id):
     db = get_db()
-    old = db.execute("SELECT * FROM raw_materials WHERE material_id = ?", (material_id,)).fetchone()
+    old = db.execute("SELECT * FROM raw_materials WHERE material_id = %s", (material_id,)).fetchone()
     if old is None:
         return api_error("That material does not exist.", 404)
     v, values, _ = validate_details(db, get_payload(), material_id)
@@ -227,8 +227,8 @@ def update_material(material_id):
         return api_error(v.message(), 422, v.errors)
     with transaction() as tx:
         tx.execute(
-            """UPDATE raw_materials SET material_name = ?, category = ?, unit = ?, min_stock_level = ?,
-                      supplier_id = ?, unit_cost = ?, expiry_date = ? WHERE material_id = ?""",
+            """UPDATE raw_materials SET material_name = %s, category = %s, unit = %s, min_stock_level = %s,
+                      supplier_id = %s, unit_cost = %s, expiry_date = %s WHERE material_id = %s""",
             (values["material_name"], values["category"], values["unit"], values["min_stock_level"],
              values["supplier_id"], values["unit_cost"], values["expiry_date"], material_id))
         check_low_stock(tx, material_id)
@@ -241,19 +241,19 @@ def update_material(material_id):
 @role_required(*DELETE_ROLES)
 def delete_material(material_id):
     db = get_db()
-    material = db.execute("SELECT material_name FROM raw_materials WHERE material_id = ?", (material_id,)).fetchone()
+    material = db.execute("SELECT material_name FROM raw_materials WHERE material_id = %s", (material_id,)).fetchone()
     if material is None:
         return api_error("That material does not exist.", 404)
-    used = db.execute("SELECT COUNT(*) FROM batch_materials WHERE material_id = ?", (material_id,)).fetchone()[0]
+    used = db.execute("SELECT COUNT(*) FROM batch_materials WHERE material_id = %s", (material_id,)).fetchone()[0]
     consumed = db.execute(
-        "SELECT COUNT(*) FROM material_transactions WHERE material_id = ? AND transaction_type = 'CONSUMPTION'",
+        "SELECT COUNT(*) FROM material_transactions WHERE material_id = %s AND transaction_type = 'CONSUMPTION'",
         (material_id,)).fetchone()[0]
     if used or consumed:
         return api_error(f"{material['material_name']} cannot be deleted because it has been used in production "
                          f"or consumed. Its stock history is kept for traceability.", 409)
     with transaction() as tx:
-        tx.execute("DELETE FROM alerts WHERE related_table = 'raw_materials' AND related_id = ?", (material_id,))
-        tx.execute("DELETE FROM raw_materials WHERE material_id = ?", (material_id,))   # its history rows go with it
+        tx.execute("DELETE FROM alerts WHERE related_table = 'raw_materials' AND related_id = %s", (material_id,))
+        tx.execute("DELETE FROM raw_materials WHERE material_id = %s", (material_id,))   # its history rows go with it
         log_action("DELETE", "raw_materials", material_id, f"Deleted material {material['material_name']}", db=tx)
     return api_success(f"Material “{material['material_name']}” was deleted.")
 
@@ -284,9 +284,9 @@ def receive_stock(material_id):
             balance = post_stock_movement(tx, material_id, quantity, "RECEIPT", supplier_id=supplier_id,
                                           note=note, when=stamp_for(received))
             if expiry:
-                tx.execute("UPDATE raw_materials SET expiry_date = ? WHERE material_id = ?", (expiry, material_id))
+                tx.execute("UPDATE raw_materials SET expiry_date = %s WHERE material_id = %s", (expiry, material_id))
             if cost is not None:
-                tx.execute("UPDATE raw_materials SET unit_cost = ? WHERE material_id = ?", (cost, material_id))
+                tx.execute("UPDATE raw_materials SET unit_cost = %s WHERE material_id = %s", (cost, material_id))
             log_action("UPDATE", "raw_materials", material_id,
                        f"Received {fmt_qty(quantity)} {material['unit']} of {material['material_name']} "
                        f"(stock now {fmt_qty(balance)})", db=tx)

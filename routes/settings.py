@@ -33,7 +33,7 @@ SETTING_KEYS = ["company_name", "currency_symbol", "tax_name", "tax_rate_percent
 
 
 def count_active_owners(db, excluding=0):
-    return db.execute("SELECT COUNT(*) FROM users WHERE role = 'owner' AND is_active = 1 AND user_id <> ?", (excluding,)).fetchone()[0]
+    return db.execute("SELECT COUNT(*) FROM users WHERE role = 'owner' AND is_active = 1 AND user_id <> %s", (excluding,)).fetchone()[0]
 
 
 @bp.route("/settings")
@@ -43,12 +43,15 @@ def settings_page():
     users = rows_to_dicts(db.execute(
         "SELECT user_id AS id, user_id, username, full_name, role, is_active, created_at FROM users ORDER BY username"))
     backups = []
-    folder = Path(dbmod.DATABASE_PATH).parent / "backups"
+    folder = Path(dbmod.BACKUP_DIR)
     if folder.exists():
-        backups = sorted((p.name for p in folder.glob("tracebite_*.db")), reverse=True)[:5]
-    size = Path(dbmod.DATABASE_PATH).stat().st_size if Path(dbmod.DATABASE_PATH).exists() else 0
+        backups = sorted(
+            (p.name for p in folder.iterdir() if p.is_file() and p.name.startswith("tracebite_") and p.suffix in (".sql", ".db")),
+            reverse=True,
+        )[:5]
+    size = db.execute("SELECT pg_database_size(current_database())").fetchone()[0]
     return render_template("settings.html", users=users, roles=config.USER_ROLES, backups=backups,
-                           db_path=str(dbmod.DATABASE_PATH), db_size=size)
+                           db_path=dbmod.get_db_display(), db_size=size)
 
 
 @bp.route("/api/settings", methods=["PUT"])
@@ -70,8 +73,8 @@ def save_settings():
     with transaction() as tx:
         for key, value in new.items():
             tx.execute(
-                """INSERT INTO settings (setting_key, setting_value) VALUES (?, ?)
-                   ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value""", (key, value))
+                """INSERT INTO settings (setting_key, setting_value) VALUES (%s, %s)
+                   ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value""", (key, value))
         changes = "; ".join(f"{k}: {old.get(k, '-')} -> {new[k]}" for k in new if old.get(k) != new[k])
         log_action("UPDATE", "settings", None, "Settings changed: " + (changes or "no change"), db=tx)
     return api_success("Settings were saved.")
@@ -86,7 +89,7 @@ def validate_user(db, data, user_id=None, creating=False):
     }
     if creating:
         email = v.email("username", "Email ID", required=True)
-        if email and db.execute("SELECT 1 FROM users WHERE LOWER(username) = LOWER(?)", (email,)).fetchone():
+        if email and db.execute("SELECT 1 FROM users WHERE LOWER(username) = LOWER(%s)", (email,)).fetchone():
             v.add_error("username", "This email ID is already in use.")
         values["username"] = email.lower() if email else email
     password = v.text("password", "Password", required=creating, max_len=100, min_len=8) if (creating or data.get("password")) else None
@@ -102,7 +105,7 @@ def create_user():
         return api_error(v.message(), 422, v.errors)
     with transaction() as tx:
         cur = tx.execute(
-            "INSERT INTO users (username, full_name, password_hash, role, is_active) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO users (username, full_name, password_hash, role, is_active) VALUES (%s, %s, %s, %s, %s)",
             (values["username"], values["full_name"], generate_password_hash(password), values["role"], values["is_active"]))
         log_action("CREATE", "users", cur.lastrowid, f"Added user {values['username']} ({values['role']})", db=tx)
     return api_success(f"User “{values['username']}” was added.", 201, id=cur.lastrowid)
@@ -112,7 +115,7 @@ def create_user():
 @role_required("owner")
 def update_user(user_id):
     db = get_db()
-    old = db.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
+    old = db.execute("SELECT * FROM users WHERE user_id = %s", (user_id,)).fetchone()
     if old is None:
         return api_error("That user does not exist.", 404)
     v, values, password = validate_user(db, get_payload(), user_id)
@@ -126,11 +129,11 @@ def update_user(user_id):
     if not v.ok:
         return api_error(v.message(), 422, v.errors)
     with transaction() as tx:
-        tx.execute("UPDATE users SET full_name = ?, role = ?, is_active = ? WHERE user_id = ?",
+        tx.execute("UPDATE users SET full_name = %s, role = %s, is_active = %s WHERE user_id = %s",
                    (values["full_name"], values["role"], values["is_active"], user_id))
         note = ""
         if password:
-            tx.execute("UPDATE users SET password_hash = ? WHERE user_id = ?", (generate_password_hash(password), user_id))
+            tx.execute("UPDATE users SET password_hash = %s WHERE user_id = %s", (generate_password_hash(password), user_id))
             note = "; password was reset"
         log_action("UPDATE", "users", user_id, f"Edited user {old['username']}: {describe_changes(old, values)}{note}", db=tx)
     return api_success("User was saved.", id=user_id)

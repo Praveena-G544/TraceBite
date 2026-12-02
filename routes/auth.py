@@ -32,7 +32,7 @@ def login():
         email = (request.form.get("email") or request.form.get("username") or "").strip().lower()
         password = request.form.get("password", "")
         user = get_db().execute(
-            "SELECT * FROM users WHERE LOWER(username) = ? AND is_active = 1", (email,)
+            "SELECT * FROM users WHERE LOWER(username) = %s AND is_active = 1", (email,)
         ).fetchone()
 
         if user and check_password_hash(user["password_hash"], password):

@@ -295,11 +295,10 @@ class AuditTests(Base):
         status, body = cls.factory.api("POST", "/api/customers", {"customer_name": "Audit Temp Co", "contact_number": "9000000077"})
         cls.factory.api("DELETE", f"/api/customers/{body['id']}")
         cls.admin.api("POST", "/api/suppliers", {"supplier_name": "Audit Supplier", "contact_number": "9000000078"})
-        import sqlite3
-        conn = sqlite3.connect(_common.DB_PATH)
-        conn.executemany("INSERT INTO audit_logs (log_time, actor, action, table_name, record_id, details) VALUES (?, 'tester', 'OTHER', 'settings', NULL, ?)",
+        conn = _common.get_test_conn()
+        conn.executemany("INSERT INTO audit_logs (log_time, actor, action, table_name, record_id, details) VALUES (%s, 'tester', 'OTHER', 'settings', NULL, %s)",
                          [(f"2026-01-01 00:{i // 60:02d}:{i % 60:02d}", f"Bulk audit line {i}") for i in range(60)])
-        conn.commit(); conn.close()
+        conn.close()
 
     def test_audit_page_and_filters(self):
         html = self.manager.page("/reports/audit")

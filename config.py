@@ -4,14 +4,14 @@ config.py
 One place for settings and lists that several files share
 (status names, payment methods, sidebar menu, ...).
 
-Depends on: database/db.py (for the database path).
+Depends on: database/db.py (for the PostgreSQL database settings).
 """
 
 import os
 from datetime import timedelta
 from pathlib import Path
 
-from database.db import DATABASE_PATH
+from database.db import DATABASE_PATH, get_db_display
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -26,9 +26,10 @@ class Config:
 
     # Used to sign the login cookie. Set a real secret before any real use:
     #   PowerShell:  $env:TRACEBITE_SECRET_KEY = "some-long-random-text"
-    SECRET_KEY = os.environ.get("TRACEBITE_SECRET_KEY", "dev-only-change-me")
+    SECRET_KEY = os.environ.get("TRACEBITE_SECRET_KEY") or "dev-only-change-me"
 
     DATABASE_PATH = DATABASE_PATH
+    DATABASE_DISPLAY = get_db_display()
     DEBUG = os.environ.get("TRACEBITE_DEBUG", "1") == "1"
     HOST = "127.0.0.1"
     PORT = int(os.environ.get("TRACEBITE_PORT", "5000"))

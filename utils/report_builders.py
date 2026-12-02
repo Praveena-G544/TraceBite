@@ -25,10 +25,10 @@ def date_clause(column, date_from, date_to):
     """SQL fragment + parameters limiting a date column to the chosen range."""
     parts, params = [], []
     if date_from:
-        parts.append(f"{column} >= ?")
+        parts.append(f"{column} >= %s")
         params.append(date_from)
     if date_to:
-        parts.append(f"{column} <= ?")
+        parts.append(f"{column} <= %s")
         params.append(date_to)
     return (" AND ".join(parts) if parts else "1 = 1"), params
 
@@ -162,7 +162,8 @@ def stock_report(db, date_from, date_to):
                 FROM raw_materials m
                 LEFT JOIN suppliers s ON s.supplier_id = m.supplier_id
                 LEFT JOIN material_transactions t ON t.material_id = m.material_id AND {where}
-                GROUP BY m.material_id ORDER BY m.material_name COLLATE NOCASE""", params):
+                GROUP BY m.material_id, m.material_name, m.category, m.unit, m.quantity, m.min_stock_level, m.unit_cost, s.supplier_name
+                ORDER BY LOWER(m.material_name), m.material_name""", params):
         stock_val = round(r["stock"] * r["unit_cost"], 2)
         state = "Low" if r["stock"] < r["min_stock_level"] else ("Watch" if r["min_stock_level"] > 0 and r["stock"] < r["min_stock_level"] * 1.5 else "OK")
         rows.append({**dict(r), "stock_value": stock_val, "state": state})
@@ -198,7 +199,7 @@ def purchase_report(db, date_from, date_to):
     for r in db.execute(
             f"""SELECT substr(t.transaction_date, 1, 10) AS receipt_date, m.material_name, m.category,
                        COALESCE(s.supplier_name, '-') AS supplier_name, t.quantity_change AS quantity,
-                       m.unit, m.unit_cost, ROUND(t.quantity_change * m.unit_cost, 2) AS est_cost,
+                       m.unit, m.unit_cost, ROUND((t.quantity_change * m.unit_cost)::numeric, 2)::double precision AS est_cost,
                        COALESCE(t.reference_note, '-') AS reference_note, COALESCE(u.full_name, 'system') AS recorded_by
                 FROM material_transactions t
                 JOIN raw_materials m ON m.material_id = t.material_id
@@ -280,8 +281,8 @@ def monthly_orders(db, date_from, date_to):
     for r in db.execute(
             f"""SELECT substr(o.order_date, 1, 7) AS month, COUNT(*) AS orders,
                        COALESCE(SUM(CASE WHEN o.status <> 'Cancelled' THEN o.total_amount END), 0) AS value,
-                       COALESCE(SUM(o.status = 'Delivered'), 0) AS delivered,
-                       COALESCE(SUM(o.status = 'Cancelled'), 0) AS cancelled
+                       COALESCE(SUM(CASE WHEN o.status = 'Delivered' THEN 1 ELSE 0 END), 0) AS delivered,
+                       COALESCE(SUM(CASE WHEN o.status = 'Cancelled' THEN 1 ELSE 0 END), 0) AS cancelled
                 FROM customer_orders o WHERE {where} GROUP BY month ORDER BY month""", params):
         active = r["orders"] - r["cancelled"]
         rows.append({"month": r["month"], "orders": r["orders"], "value": r["value"], "delivered": r["delivered"],
@@ -353,7 +354,8 @@ def inventory_consumption(db, date_from, date_to):
                        COALESCE(SUM(CASE WHEN t.transaction_type = 'ADJUSTMENT' THEN t.quantity_change END), 0) AS adjusted
                 FROM raw_materials m
                 LEFT JOIN material_transactions t ON t.material_id = m.material_id AND {where}
-                GROUP BY m.material_id ORDER BY m.material_name COLLATE NOCASE""", params):
+                GROUP BY m.material_id, m.material_name, m.category, m.unit, m.unit_cost, m.quantity
+                ORDER BY LOWER(m.material_name), m.material_name""", params):
         net = round(r["consumed"] - r["returned"], 4)
         rows.append({**dict(r), "net_used": net, "value": round(net * r["unit_cost"], 2),
                      "material_url": f"/inventory/{r['material_id']}"})
@@ -411,15 +413,16 @@ def quality_failures(db, date_from, date_to):
     for r in db.execute(
             f"""SELECT q.inspection_id, q.inspection_date, q.batch_id, b.batch_code, b.product_name, q.quality_parameter,
                        q.expected_value, q.observed_value, u.full_name AS inspector, q.corrective_action,
-                       NOT EXISTS (SELECT 1 FROM quality_checks q2 WHERE q2.batch_id = q.batch_id
+                       CASE WHEN NOT EXISTS (SELECT 1 FROM quality_checks q2 WHERE q2.batch_id = q.batch_id
                                    AND LOWER(q2.quality_parameter) = LOWER(q.quality_parameter)
-                                   AND q2.result = 'Pass' AND q2.inspection_id > q.inspection_id) AS is_open
+                                   AND q2.result = 'Pass' AND q2.inspection_id > q.inspection_id)
+                            THEN 1 ELSE 0 END AS is_open
                 FROM quality_checks q JOIN production_batches b ON b.batch_id = q.batch_id
                 LEFT JOIN users u ON u.user_id = q.inspector_id
                 WHERE q.result = 'Fail' AND {where} ORDER BY q.inspection_date DESC, q.inspection_id DESC""", params):
         rows.append({**dict(r), "state": "Open" if r["is_open"] else "Resolved", "batch_url": f"/production/{r['batch_id']}"})
     totals = db.execute(
-        f"""SELECT COUNT(*) AS total, COALESCE(SUM(result = 'Fail'), 0) AS failed FROM quality_checks q WHERE {where}""", params).fetchone()
+        f"""SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN result = 'Fail' THEN 1 ELSE 0 END), 0) AS failed FROM quality_checks q WHERE {where}""", params).fetchone()
     by_param = {}
     for r in rows:
         by_param[r["quality_parameter"]] = by_param.get(r["quality_parameter"], 0) + 1

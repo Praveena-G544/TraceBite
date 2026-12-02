@@ -13,7 +13,7 @@ Depends on: database/db.py, config.py, templates/status.html
 from flask import Blueprint, current_app, jsonify, redirect, render_template
 
 import config
-from database.db import DATABASE_PATH, get_db
+from database.db import get_db, get_db_display
 from utils.auth import role_required
 
 bp = Blueprint("system", __name__)
@@ -42,7 +42,7 @@ def status():
     return render_template(
         "status.html",
         counts=counts,
-        db_path=str(DATABASE_PATH),
+        db_path=get_db_display(),
         loaded=sorted(current_app.blueprints),
-        foreign_keys=db.execute("PRAGMA foreign_keys").fetchone()[0],
+        foreign_keys=1,
     )
